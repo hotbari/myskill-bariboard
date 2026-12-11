@@ -23,7 +23,8 @@ pub fn run() {
     let paths = paths::Paths::from_env().expect("USERPROFILE 또는 APPDATA 환경변수를 찾지 못했습니다");
     paths.ensure_dirs().expect("데이터 폴더를 만들지 못했습니다");
     let conn = db::open(&paths.db_file()).expect("데이터베이스를 열지 못했습니다");
-    // 24시간 넘게 결과가 없는 의도 분석 요청(발화가 든 파일)을 시작할 때 정리한다.
+    // 앱이 꺼져 있는 동안 도착한 결과를 먼저 확정한 뒤(요청 파일 삭제), 24시간 넘게 결과가 없는 요청(발화가 든 파일)을 정리한다.
+    let _ = intent::collect_results(&conn, &paths, std::time::Duration::from_secs(2));
     let _ = intent::expire_stale(&conn, &paths, chrono::Duration::hours(24));
 
     tauri::Builder::default()

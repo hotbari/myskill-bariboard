@@ -54,6 +54,15 @@ pub fn status_of(state: &AppState) -> anyhow::Result<Status> {
 }
 
 pub fn do_refresh(state: &AppState) -> anyhow::Result<Status> {
+    do_refresh_with(state, RESULT_MIN_AGE)
+}
+
+fn do_refresh_with(state: &AppState, result_min_age: Duration) -> anyhow::Result<Status> {
+    {
+        // 끝난 분석을 확정하고 발화가 든 요청 파일을 지운다(상세 화면이 닫혀 있어도).
+        let conn = state.db.lock().unwrap();
+        let _ = intent::collect_results(&conn, &state.paths, result_min_age);
+    }
     if state.paths.claude_dir.is_dir() {
         let mut conn = state.db.lock().unwrap();
         ingest::ingest(&mut conn, &state.paths)?;
@@ -240,6 +249,36 @@ mod tests {
         assert_eq!(report.rows.len(), 1);
         assert_eq!(report.rows[0].invoke_name, "build");
         assert_eq!(report.rows[0].calls_model, 1);
+    }
+
+    #[test]
+    fn refresh_finalizes_a_finished_intent_analysis_and_deletes_its_request_file() {
+        let (_t, st) = state();
+        fs::create_dir_all(st.paths.claude_dir.join("projects")).unwrap();
+        let id = {
+            let conn = st.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO skills(invoke_name,source,path,description,content_hash,has_frontmatter,model_invocable,user_invocable)
+                 VALUES('deep','personal','C:\\s\\deep\\SKILL.md','d','h',1,1,1)",
+                [],
+            )
+            .unwrap();
+            intent::create_request(&conn, &st.paths, "deep").unwrap()
+        };
+        let request = st.paths.requests_dir().join(format!("{id}.json"));
+        assert!(request.exists());
+        let result = serde_json::json!({
+            "requestId": id, "skill": "deep", "summary": "요약", "intents": [], "gaps": [],
+            "suggestion": {"description": "", "triggers": []}
+        });
+        fs::write(st.paths.results_dir().join(format!("{id}.json")), result.to_string()).unwrap();
+
+        do_refresh_with(&st, Duration::ZERO).unwrap();
+
+        let conn = st.db.lock().unwrap();
+        let status: String = conn.query_row("SELECT status FROM judgements WHERE request_id=?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(status, "done");
+        assert!(!request.exists());
     }
 
     #[test]

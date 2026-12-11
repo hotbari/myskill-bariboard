@@ -306,20 +306,31 @@ pub fn cancel(conn: &Connection, paths: &Paths, request_id: &str) -> Result<()> 
     if !is_request_id(request_id) {
         bail!("요청 ID 형식이 올바르지 않습니다");
     }
-    if conn.execute("DELETE FROM judgements WHERE request_id=?1", [request_id])? != 1 {
+    let exists: i64 = conn.query_row("SELECT COUNT(*) FROM judgements WHERE request_id=?1", [request_id], |r| r.get(0))?;
+    if exists != 1 {
         return Ok(());
     }
-    for file in [
+    // 파일을 먼저 지운다. 하나라도 못 지우면 행을 남겨 다시 취소하거나 24시간 만료가 정리할 수 있게 한다.
+    remove_all(&[
         paths.requests_dir().join(format!("{request_id}.json")),
         paths.requests_dir().join(format!("{request_id}.json.tmp")),
         paths.results_dir().join(format!("{request_id}.json")),
-    ] {
-        match fs::remove_file(&file) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
+    ])?;
+    conn.execute("DELETE FROM judgements WHERE request_id=?1", [request_id])?;
+    Ok(())
+}
+
+/// 모든 파일을 지우려 시도하고(없는 파일은 무시), 실패가 있었으면 첫 오류를 돌려준다.
+pub(crate) fn remove_all(files: &[std::path::PathBuf]) -> std::io::Result<()> {
+    let mut first = None;
+    for file in files {
+        if let Err(e) = fs::remove_file(file) {
+            if e.kind() != std::io::ErrorKind::NotFound && first.is_none() {
+                first = Some(e);
+            }
         }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]
@@ -502,6 +513,43 @@ mod tests {
         fs::write(&result, "{}").unwrap();
         cancel(&conn, &paths, &id).unwrap();
         assert!(!paths.requests_dir().join(format!("{id}.json")).exists());
+        assert!(!result.exists());
+    }
+
+    #[test]
+    fn cancel_keeps_the_row_when_a_file_cannot_be_removed_and_still_removes_the_others() {
+        let (_t, paths, conn) = setup();
+        let id = create_request(&conn, &paths, &names()).unwrap();
+        let request = paths.requests_dir().join(format!("{id}.json"));
+        let tmp = paths.requests_dir().join(format!("{id}.json.tmp"));
+        let result = paths.results_dir().join(format!("{id}.json"));
+        fs::remove_file(&request).unwrap();
+        fs::create_dir(&request).unwrap(); // remove_file fails on a directory
+        fs::write(&tmp, "x").unwrap();
+        fs::write(&result, "{}").unwrap();
+
+        assert!(cancel(&conn, &paths, &id).is_err());
+        assert_eq!(list_judgements(&conn).unwrap().len(), 1, "row must survive so expiry can retry");
+        assert!(!tmp.exists());
+        assert!(!result.exists());
+
+        fs::remove_dir(&request).unwrap();
+        cancel(&conn, &paths, &id).unwrap();
+        assert!(list_judgements(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn cancel_happy_path_deletes_row_and_all_three_files() {
+        let (_t, paths, conn) = setup();
+        let id = create_request(&conn, &paths, &names()).unwrap();
+        let tmp = paths.requests_dir().join(format!("{id}.json.tmp"));
+        let result = paths.results_dir().join(format!("{id}.json"));
+        fs::write(&tmp, "x").unwrap();
+        fs::write(&result, "{}").unwrap();
+        cancel(&conn, &paths, &id).unwrap();
+        assert!(list_judgements(&conn).unwrap().is_empty());
+        assert!(!paths.requests_dir().join(format!("{id}.json")).exists());
+        assert!(!tmp.exists());
         assert!(!result.exists());
     }
 

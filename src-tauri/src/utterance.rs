@@ -40,7 +40,7 @@ fn truncate(text: &str) -> String {
 
 /// 사용자가 직접 쓴 글만 돌려준다. 도구 결과, 메타 기록, 하위 에이전트 기록, 명령 태그 기록은 건너뛴다.
 fn plain_user_text(v: &Value) -> Option<String> {
-    if v["isMeta"] == true || v["isSidechain"] == true {
+    if v["isMeta"] == true || v["isSidechain"] == true || v["isCompactSummary"] == true {
         return None;
     }
     fn kept(s: &str) -> Option<&str> {
@@ -390,6 +390,22 @@ mod tests {
         );
         let c = collect(&conn, &paths, &names(&["deep"])).unwrap();
         assert_eq!(c.samples[0].utterance, None);
+    }
+
+    #[test]
+    fn compact_summary_records_are_not_utterances() {
+        let (_t, paths, conn) = setup();
+        invoke(&conn, "deep", "2026-11-01T00:00:00.000Z", "s1", "model", "t1");
+        write_lines(
+            &session_file(&paths, "s1"),
+            &[
+                user_text("사람이 쓴 요청"),
+                json!({"type":"user","isCompactSummary":true,"message":{"content":"자동으로 만든 대화 요약"}}),
+                model_call("t1", "deep"),
+            ],
+        );
+        let c = collect(&conn, &paths, &names(&["deep"])).unwrap();
+        assert_eq!(c.samples[0].utterance.as_deref(), Some("사람이 쓴 요청"));
     }
 
     #[test]
