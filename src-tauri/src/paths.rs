@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 pub const JUDGE_SKILL: &str = "skill-dashboard-judge";
+pub const INTENT_SKILL: &str = "skill-dashboard-intent";
 
 #[derive(Clone, Debug)]
 pub struct Paths {

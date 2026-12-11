@@ -1,4 +1,4 @@
-use crate::paths::{Paths, JUDGE_SKILL};
+use crate::paths::{Paths, INTENT_SKILL, JUDGE_SKILL};
 use crate::{db, frontmatter};
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -131,7 +131,7 @@ pub fn scan(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     let mut found: Vec<Found> = Vec::new();
 
     let personal = claude.join("skills");
-    skills_in(&personal, "personal", None, &["synced", JUDGE_SKILL], &mut found);
+    skills_in(&personal, "personal", None, &["synced", JUDGE_SKILL, INTENT_SKILL], &mut found);
 
     for entry in WalkDir::new(personal.join("synced")).min_depth(3).max_depth(3).into_iter().filter_map(|e| e.ok()) {
         if entry.file_name() == "SKILL.md" {
@@ -236,6 +236,17 @@ mod tests {
         scan(&mut conn, &paths).unwrap();
         assert_eq!(names(&conn, "personal"), vec!["deep"]);
         assert_eq!(names(&conn, "synced"), vec!["docx"]);
+    }
+
+    #[test]
+    fn analysis_skills_are_not_listed() {
+        let (_t, paths, mut conn) = setup();
+        let skills = paths.claude_dir.join("skills");
+        write(&skills.join("deep/SKILL.md"), &skill("deep", "d"));
+        write(&skills.join(JUDGE_SKILL).join("SKILL.md"), &skill(JUDGE_SKILL, "judge"));
+        write(&skills.join(INTENT_SKILL).join("SKILL.md"), &skill(INTENT_SKILL, "intent"));
+        scan(&mut conn, &paths).unwrap();
+        assert_eq!(names(&conn, "personal"), vec!["deep"]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::db;
-use crate::paths::{Paths, JUDGE_SKILL};
+use crate::paths::{Paths, INTENT_SKILL, JUDGE_SKILL};
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -47,7 +47,7 @@ fn command_name(content: &str) -> Option<String> {
 }
 
 fn insert(conn: &Connection, name: &str, ts: &str, session: &str, cwd: &str, actor: &str, source_id: &str) -> Result<usize> {
-    if name == JUDGE_SKILL || ts.is_empty() {
+    if name == JUDGE_SKILL || name == INTENT_SKILL || ts.is_empty() {
         return Ok(0);
     }
     Ok(conn.execute(
@@ -225,6 +225,21 @@ mod tests {
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM seen_projects WHERE path='C:\\proj'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
         assert_eq!(db::get_setting(&conn, "first_record").unwrap().as_deref(), Some("2026-11-01T00:00:00.000Z"));
+    }
+
+    #[test]
+    fn analysis_skill_calls_are_not_counted() {
+        let (_t, file, ws, conn) = setup();
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n",
+                model_call("t8", INTENT_SKILL, "2026-11-01T00:00:00.000Z", "C:\\proj"),
+                model_call("t9", JUDGE_SKILL, "2026-11-01T00:00:01.000Z", "C:\\proj"),
+            ),
+        );
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 0);
+        assert!(rows(&conn).is_empty());
     }
 
     #[test]
