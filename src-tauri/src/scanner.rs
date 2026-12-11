@@ -151,6 +151,9 @@ pub fn scan(conn: &mut Connection, paths: &Paths) -> Result<usize> {
 
     let mut visited: HashSet<String> = HashSet::new();
     for root in roots {
+        if !root.exists() {
+            continue;
+        }
         for dir in candidates(&root) {
             let dot = dir.join(".claude");
             let key = dot.to_string_lossy().to_lowercase();
@@ -299,6 +302,54 @@ mod tests {
 
         scan(&mut conn, &paths).unwrap();
         assert_eq!(names(&conn, "project"), vec!["build", "frontend:component", "lint", "ship"]);
+    }
+
+    #[test]
+    fn claude_dir_is_never_scanned_as_a_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let home = tmp.path().join("home");
+        let paths = Paths { claude_dir: home.join(".claude"), data_dir: tmp.path().join("data") };
+        let mut conn = db::open_in_memory().unwrap();
+        write(&paths.claude_dir.join("skills/personal-one/SKILL.md"), &skill("personal-one", "p"));
+        write(&paths.claude_dir.join("skills").join(JUDGE_SKILL).join("SKILL.md"), &skill(JUDGE_SKILL, "judge"));
+        conn.execute("INSERT INTO seen_projects(path) VALUES(?1)", [home.to_string_lossy().to_string()]).unwrap();
+        scan(&mut conn, &paths).unwrap();
+        assert_eq!(names(&conn, "project"), Vec::<String>::new());
+        assert_eq!(names(&conn, "personal"), vec!["personal-one"]);
+    }
+
+    #[test]
+    fn repo_reached_from_seen_and_extra_dirs_is_scanned_once() {
+        let (tmp, paths, mut conn) = setup();
+        fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        write(&repo.join(".claude/skills/build/SKILL.md"), &skill("build", "b"));
+        let sub = repo.join("apps/web");
+        fs::create_dir_all(&sub).unwrap();
+        conn.execute("INSERT INTO seen_projects(path) VALUES(?1)", [sub.to_string_lossy().to_string()]).unwrap();
+        let json = serde_json::to_string(&vec![repo.to_string_lossy().to_string()]).unwrap();
+        db::set_setting(&conn, "extra_dirs", &json).unwrap();
+        assert_eq!(scan(&mut conn, &paths).unwrap(), 1);
+        assert_eq!(names(&conn, "project"), vec!["build"]);
+    }
+
+    #[test]
+    fn nonexistent_root_is_skipped_but_existing_repo_root_is_scanned() {
+        let (tmp, paths, mut conn) = setup();
+        fs::create_dir_all(tmp.path().join(".git")).unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        write(&repo.join(".claude/skills/build/SKILL.md"), &skill("build", "b"));
+        let ghost = repo.join("ghost/dir");
+        conn.execute("INSERT INTO seen_projects(path) VALUES(?1)", [ghost.to_string_lossy().to_string()]).unwrap();
+        scan(&mut conn, &paths).unwrap();
+        assert_eq!(names(&conn, "project"), Vec::<String>::new());
+
+        conn.execute("INSERT INTO seen_projects(path) VALUES(?1)", [repo.to_string_lossy().to_string()]).unwrap();
+        scan(&mut conn, &paths).unwrap();
+        assert_eq!(names(&conn, "project"), vec!["build"]);
     }
 
     #[test]
