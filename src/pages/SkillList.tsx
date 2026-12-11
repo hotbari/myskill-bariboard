@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowUpDown, Search, SearchX, X } from "lucide-react";
+import { IconArrowDown, IconArrowUp, IconSearch, IconUpDown, IconX, Mascot } from "../ui/icons";
 import { api, day, SOURCE_LABEL, WHY_NOT, type SkillReport, type SkillRow, type Source, type Status } from "../api";
 import { useToast } from "../ui/Toast";
 
@@ -104,12 +104,12 @@ export default function SkillList({ status, version, onChanged }: Props) {
 
   function SortHead({ k, label, num }: { k: SortKey; label: string; num?: boolean }) {
     const active = sort.key === k;
-    const Icon = !active ? ArrowUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+    const Icon = !active ? IconUpDown : sort.dir === "asc" ? IconArrowUp : IconArrowDown;
     return (
       <th className={num ? "num" : undefined} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
         <button className="sort" onClick={() => toggleSort(k)}>
           {label}
-          <Icon size={14} aria-hidden="true" />
+          <Icon size={14} />
         </button>
       </th>
     );
@@ -140,7 +140,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
       </div>
       <div className="toolbar">
         <div className="search">
-          <Search size={16} aria-hidden="true" />
+          <IconSearch size={16} />
           <input
             type="search"
             aria-label="이름·설명 검색"
@@ -175,7 +175,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
       <div className={detail ? "split has-detail" : "split"}>
         {rows.length === 0 ? (
           <div className="empty">
-            <SearchX size={28} aria-hidden="true" />
+            <Mascot mood="oops" size={56} />
             <strong>조건에 맞는 스킬이 없습니다</strong>
             <span>검색어나 필터를 바꿔 보세요.</span>
           </div>
@@ -245,7 +245,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
             <div className="detail-head">
               <h3>{detail.invokeName}</h3>
               <button className="btn-icon" aria-label="상세 닫기" onClick={() => setSelected(null)}>
-                <X size={16} aria-hidden="true" />
+                <IconX size={16} />
               </button>
             </div>
             <p className="note">{SOURCE_LABEL[detail.source]}</p>

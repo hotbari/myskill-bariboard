@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { CircleCheck, FolderPlus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { IconCircleCheck, IconFolderPlus, IconRefresh, IconTrash, IconTriangleAlert } from "../ui/icons";
 import { api, day, type Status } from "../api";
 import { useToast } from "../ui/Toast";
 
@@ -10,10 +10,10 @@ interface Props {
 }
 
 function State({ ok, children }: { ok: boolean; children: string }) {
-  const Icon = ok ? CircleCheck : TriangleAlert;
+  const Icon = ok ? IconCircleCheck : IconTriangleAlert;
   return (
     <span className={ok ? "state state-ok" : "state state-warn"}>
-      <Icon size={16} aria-hidden="true" />
+      <Icon size={16} />
       {children}
     </span>
   );
@@ -51,7 +51,7 @@ export default function StatusPage({ status, busy, onRefresh }: Props) {
       <div className="page-head">
         <h2>상태·설정</h2>
         <button disabled={busy} onClick={onRefresh}>
-          <RefreshCw size={14} aria-hidden="true" />
+          <IconRefresh size={14} />
           {busy ? "수집 중…" : "새로 고침"}
         </button>
       </div>
@@ -108,7 +108,7 @@ export default function StatusPage({ status, busy, onRefresh }: Props) {
           style={{ width: 380 }}
         />
         <button type="submit" disabled={!draft.trim()}>
-          <FolderPlus size={14} aria-hidden="true" />
+          <IconFolderPlus size={14} />
           추가
         </button>
       </form>
@@ -120,7 +120,7 @@ export default function StatusPage({ status, busy, onRefresh }: Props) {
             <li key={d}>
               <code>{d}</code>
               <button className="btn-icon" aria-label={`${d} 삭제`} onClick={() => setDirs(dirs.filter((x) => x !== d))}>
-                <Trash2 size={16} aria-hidden="true" />
+                <IconTrash size={16} />
               </button>
             </li>
           ))}

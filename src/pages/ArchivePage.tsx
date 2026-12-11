@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Archive, Undo2 } from "lucide-react";
+import { IconUndo, Mascot } from "../ui/icons";
 import { api, day, type ArchiveEntry } from "../api";
 import { useToast } from "../ui/Toast";
 
@@ -43,7 +43,7 @@ export default function ArchivePage({ version, onChanged }: Props) {
       {error && <p className="error">{error}</p>}
       {entries && entries.length === 0 && (
         <div className="empty">
-          <Archive size={28} aria-hidden="true" />
+          <Mascot mood="sleepy" size={56} />
           <strong>보관한 스킬이 없습니다</strong>
           <span>스킬 목록이나 겹침 묶음에서 쓰지 않는 스킬을 보관할 수 있습니다.</span>
         </div>
@@ -73,7 +73,7 @@ export default function ArchivePage({ version, onChanged }: Props) {
                   <td>{day(a.archivedAt)}</td>
                   <td>
                     <button onClick={() => restore(a)}>
-                      <Undo2 size={14} aria-hidden="true" />
+                      <IconUndo size={14} />
                       복원
                     </button>
                   </td>

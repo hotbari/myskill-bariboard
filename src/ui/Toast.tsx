@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleAlert, CircleCheck, X } from "lucide-react";
+import { IconAlert, IconCircleCheck, IconX } from "./icons";
 
 type Kind = "success" | "error";
 interface ToastItem {
@@ -49,10 +49,10 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
     return () => clearTimeout(timer);
   }, [onClose, sticky]);
 
-  const Icon = item.kind === "error" ? CircleAlert : CircleCheck;
+  const Icon = item.kind === "error" ? IconAlert : IconCircleCheck;
   return (
     <div className={`toast toast-${item.kind}`} role={item.kind === "error" ? "alert" : undefined}>
-      <Icon size={18} aria-hidden="true" />
+      <Icon size={18} />
       <span className="toast-msg">{item.message}</span>
       {item.action && (
         <button
@@ -66,7 +66,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
         </button>
       )}
       <button className="btn btn-icon" aria-label="알림 닫기" onClick={onClose}>
-        <X size={16} aria-hidden="true" />
+        <IconX size={16} />
       </button>
     </div>
   );

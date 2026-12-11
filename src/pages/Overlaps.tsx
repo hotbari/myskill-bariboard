@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Layers } from "lucide-react";
+import { IconCheck, IconX, Mascot } from "../ui/icons";
 import { api, WHY_NOT, type Judgement, type OverlapGroup, type SkillReport, type Status, type Verdict } from "../api";
 import { useToast } from "../ui/Toast";
 
@@ -19,7 +19,7 @@ function Steps({ stage }: { stage: 1 | 2 | 3 }) {
     <ol className="steps" aria-label="판단 진행 단계">
       {STEPS.map((label, i) => (
         <li key={label} className={i + 1 < stage ? "done" : i + 1 === stage ? "now" : ""} aria-current={i + 1 === stage ? "step" : undefined}>
-          <span className="dot">{i + 1 < stage ? <Check size={12} aria-hidden="true" /> : i + 1}</span>
+          <span className="dot">{i + 1 < stage ? <IconCheck size={12} /> : i + 1}</span>
           {label}
         </li>
       ))}
@@ -29,7 +29,7 @@ function Steps({ stage }: { stage: 1 | 2 | 3 }) {
 
 export default function Overlaps({ status, version, onChanged }: Props) {
   const toast = useToast();
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const [groups, setGroups] = useState<OverlapGroup[]>([]);
   const [report, setReport] = useState<SkillReport | null>(null);
   const [judgements, setJudgements] = useState<Judgement[]>([]);
@@ -130,14 +130,6 @@ export default function Overlaps({ status, version, onChanged }: Props) {
     }
   }
 
-  function toggle(key: string) {
-    setCollapsed((c) => {
-      const n = new Set(c);
-      if (!n.delete(key)) n.add(key);
-      return n;
-    });
-  }
-
   async function cancel(requestId: string) {
     setError("");
     try {
@@ -149,6 +141,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
   }
 
   const latestFor = (members: string[]) => judgements.find((j) => j.skills.join("|") === members.join("|"));
+  const opened = groups.find((g) => g.members.join("|") === openKey) ?? null;
   const rowsOf = (name: string) => report?.rows.filter((r) => r.invokeName === name) ?? [];
 
   return (
@@ -183,70 +176,104 @@ export default function Overlaps({ status, version, onChanged }: Props) {
       )}
       {groups.length === 0 && (
         <div className="empty">
-          <Layers size={28} aria-hidden="true" />
+          <Mascot mood="sleepy" size={56} />
           <strong>설명이 겹치는 스킬 묶음이 없습니다</strong>
           <span>스킬 설명이 비슷한 것끼리 묶어서 여기에 보여 줍니다.</span>
         </div>
       )}
-      {groups.map((g) => {
+      {!opened && groups.length > 0 && (
+        <div className="tiles">
+          {groups.map((g) => {
+            const j = latestFor(g.members);
+            const key = g.members.join("|");
+            return (
+              <button key={key} className="tile" onClick={() => setOpenKey(key)}>
+                <span className="tile-head">
+                  <strong>유사도 {Math.round(g.maxSimilarity * 100)}%</strong>
+                  {j && <span className="badge">{STATUS_LABEL[j.status]}</span>}
+                </span>
+                <span className="tile-tags">
+                  {g.members.slice(0, 4).map((m) => (
+                    <span key={m} className="tag">
+                      {m}
+                    </span>
+                  ))}
+                  {g.members.length > 4 && <span className="tag">+{g.members.length - 4}</span>}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {opened && (() => {
+        const g = opened;
         const j = latestFor(g.members);
-        const gkey = g.members.join("|");
-        const open = !collapsed.has(gkey);
         return (
-          <article key={gkey} className="group">
-            <header>
-              <button className="btn-icon" aria-expanded={open} aria-label={`${g.members.join(", ")} 묶음 ${open ? "접기" : "펼치기"}`} onClick={() => toggle(gkey)}>
-                {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+          <>
+            <div className="crumbs">
+              <button className="crumb" onClick={() => setOpenKey(null)}>
+                겹침 묶음
               </button>
-              <strong>유사도 {Math.round(g.maxSimilarity * 100)}%</strong>
-              <button disabled={j?.status === "pending"} onClick={() => ask(g.members)}>
-                Claude Code로 판단 요청
+              <span aria-hidden="true">/</span>
+              <span aria-current="page">
+                {g.members[0]}
+                {g.members.length > 1 ? ` 외 ${g.members.length - 1}개` : ""}
+              </span>
+              <button className="btn-icon" aria-label="목록으로 돌아가기" onClick={() => setOpenKey(null)}>
+                <IconX size={16} />
               </button>
-              {j && <span className="badge">{STATUS_LABEL[j.status]}</span>}
-              {j?.status === "pending" && <button onClick={() => cancel(j.requestId)}>요청 취소</button>}
-            </header>
-            {!open && <p className="note">{g.members.join(" · ")}</p>}
-            {open && j && <Steps stage={j.status === "pending" ? 2 : 3} />}
-            {j?.status === "pending" && <p className="note">열린 Claude Code 창에서 Enter를 누르면 판단이 시작됩니다.</p>}
-            {j?.status === "invalid" && (
-              <p className="error">
-                결과 형식이 맞지 않습니다: <code>%APPDATA%\SkillDashboard\workspace\results\{j.requestId}.json</code>
-              </p>
-            )}
-            {j?.result && <p>{j.result.summary}</p>}
-            {open && <div className="members">
-              {g.members.map((name) => {
-                const verdict = j?.result?.skills.find((s) => s.name === name);
-                return (
-                  <div key={name} className="member">
-                    <strong>{name}</strong>
-                    {rowsOf(name).map((r) => (
-                      <div key={r.locations[0].path}>
-                        <div className="desc">{r.description}</div>
-                        <div className="note">호출 {r.callsUser + r.callsModel}회</div>
-                        {r.locations.map((l) => (
-                          <div key={l.path} className="location">
-                            <code title={l.path}>{l.path}</code>
-                            <button disabled={!l.archivable} onClick={() => archive(name, l.path)}>
-                              보관
-                            </button>
-                            {!l.archivable && WHY_NOT[r.source] && <span className="note">{WHY_NOT[r.source]}</span>}
-                          </div>
-                        ))}
-                      </div>
-                    ))}
-                    {verdict && (
-                      <p>
-                        <span className="badge">{VERDICT_LABEL[verdict.verdict]}</span> {verdict.reason}
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>}
-          </article>
+            </div>
+            <article className="group">
+              <header>
+                <strong>유사도 {Math.round(g.maxSimilarity * 100)}%</strong>
+                <button disabled={j?.status === "pending"} onClick={() => ask(g.members)}>
+                  Claude Code로 판단 요청
+                </button>
+                {j && <span className="badge">{STATUS_LABEL[j.status]}</span>}
+                {j?.status === "pending" && <button onClick={() => cancel(j.requestId)}>요청 취소</button>}
+              </header>
+              {j && <Steps stage={j.status === "pending" ? 2 : 3} />}
+              {j?.status === "pending" && <p className="note">열린 Claude Code 창에서 Enter를 누르면 판단이 시작됩니다.</p>}
+              {j?.status === "invalid" && (
+                <p className="error">
+                  결과 형식이 맞지 않습니다: <code>%APPDATA%\SkillDashboard\workspace\results\{j.requestId}.json</code>
+                </p>
+              )}
+              {j?.result && <p>{j.result.summary}</p>}
+              <div className="members">
+                {g.members.map((name) => {
+                  const verdict = j?.result?.skills.find((s) => s.name === name);
+                  return (
+                    <div key={name} className="member">
+                      <strong>{name}</strong>
+                      {rowsOf(name).map((r) => (
+                        <div key={r.locations[0].path}>
+                          <div className="desc">{r.description}</div>
+                          <div className="note">호출 {r.callsUser + r.callsModel}회</div>
+                          {r.locations.map((l) => (
+                            <div key={l.path} className="location">
+                              <code title={l.path}>{l.path}</code>
+                              <button disabled={!l.archivable} onClick={() => archive(name, l.path)}>
+                                보관
+                              </button>
+                              {!l.archivable && WHY_NOT[r.source] && <span className="note">{WHY_NOT[r.source]}</span>}
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                      {verdict && (
+                        <p>
+                          <span className="badge">{VERDICT_LABEL[verdict.verdict]}</span> {verdict.reason}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+          </>
         );
-      })}
+      })()}
     </section>
   );
 }

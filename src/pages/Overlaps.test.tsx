@@ -54,9 +54,11 @@ afterEach(() => {
 });
 
 const ASK = "Claude Code로 판단 요청";
+const openGroup = async () => fireEvent.click(await screen.findByRole("button", { name: /유사도 90%/ }));
 
 test("consent is required before installing the judge skill and requesting", async () => {
   render(<Overlaps status={base} version={0} onChanged={() => {}} />);
+  await openGroup();
   fireEvent.click(await screen.findByRole("button", { name: ASK }));
   expect(screen.getByText(/분석용 스킬 하나를/)).toBeTruthy();
   expect(installJudge).not.toHaveBeenCalled();
@@ -70,6 +72,7 @@ test("consent is required before installing the judge skill and requesting", asy
 
 test("declining the consent calls neither install nor request", async () => {
   render(<Overlaps status={base} version={0} onChanged={() => {}} />);
+  await openGroup();
   fireEvent.click(await screen.findByRole("button", { name: ASK }));
   fireEvent.click(screen.getByRole("button", { name: "취소" }));
   expect(screen.queryByText(/분석용 스킬 하나를/)).toBeNull();
@@ -82,6 +85,7 @@ test("manual command panel shows the command and reports a copy failure", async 
   const writeText = vi.fn().mockRejectedValue(new Error("denied"));
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   render(<Overlaps status={{ ...base, judgeInstalled: true }} version={0} onChanged={() => {}} />);
+  await openGroup();
   fireEvent.click(await screen.findByRole("button", { name: ASK }));
   const input = (await screen.findByDisplayValue("/judge r1")) as HTMLInputElement;
   expect(input.readOnly).toBe(true);
@@ -106,6 +110,7 @@ test("done, pending and invalid judgements render as plain text", async () => {
     }),
   ]);
   const { container, unmount } = render(<Overlaps status={base} version={0} onChanged={() => {}} />);
+  await openGroup();
   expect(await screen.findByText("<b>요약문</b>")).toBeTruthy();
   expect(screen.getByText("유지")).toBeTruthy();
   expect(screen.getByText("보관 권고")).toBeTruthy();
@@ -115,6 +120,7 @@ test("done, pending and invalid judgements render as plain text", async () => {
 
   pollJudgements.mockResolvedValue([judgement({ status: "pending" })]);
   const second = render(<Overlaps status={base} version={0} onChanged={() => {}} />);
+  await openGroup();
   expect(await screen.findByText("대기 중")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "요청 취소" }));
   await vi.waitFor(() => expect(cancelJudgement).toHaveBeenCalledWith("r1"));
@@ -122,6 +128,7 @@ test("done, pending and invalid judgements render as plain text", async () => {
 
   pollJudgements.mockResolvedValue([judgement({ status: "invalid" })]);
   render(<Overlaps status={base} version={0} onChanged={() => {}} />);
+  await openGroup();
   expect(await screen.findByText("형식 오류")).toBeTruthy();
   expect(screen.getByText(/r1\.json/)).toBeTruthy();
 });
@@ -158,4 +165,24 @@ test("polls every 2 s only while pending, and stops after done or unmount", asyn
     await vi.advanceTimersByTimeAsync(6000);
   });
   expect(pollJudgements).toHaveBeenCalledTimes(3);
+});
+
+test("groups show as cards with member tags and open into a detail view with a way back", async () => {
+  getOverlaps.mockResolvedValue([
+    { members, maxSimilarity: 0.9 },
+    { members: ["g1", "g2", "g3", "g4", "g5", "g6"], maxSimilarity: 0.6 },
+  ]);
+  render(<Overlaps status={base} version={0} onChanged={() => {}} />);
+  const big = await screen.findByRole("button", { name: /유사도 60%/ });
+  expect(big.textContent).toContain("g4");
+  expect(big.textContent).toContain("+2");
+  expect(screen.queryByRole("button", { name: ASK })).toBeNull();
+
+  fireEvent.click(big);
+  expect(screen.getByRole("button", { name: ASK })).toBeTruthy();
+  expect(screen.getByText("g1 외 5개")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "목록으로 돌아가기" }));
+  expect(screen.queryByRole("button", { name: ASK })).toBeNull();
+  expect(screen.getByRole("button", { name: /유사도 90%/ })).toBeTruthy();
 });
