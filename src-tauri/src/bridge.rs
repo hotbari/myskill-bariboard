@@ -311,6 +311,7 @@ pub fn cancel(conn: &Connection, paths: &Paths, request_id: &str) -> Result<()> 
     }
     for file in [
         paths.requests_dir().join(format!("{request_id}.json")),
+        paths.requests_dir().join(format!("{request_id}.json.tmp")),
         paths.results_dir().join(format!("{request_id}.json")),
     ] {
         match fs::remove_file(&file) {

@@ -220,7 +220,15 @@ pub fn validate(text: &str, request_id: &str, skill: &str) -> std::result::Resul
     for t in triggers {
         text_field(t, 80, "triggers의 문구")?;
     }
-    Ok(value)
+    // 알려진 필드만 남긴다. 모델이 덧붙인 필드는 저장하거나 화면에 보내지 않는다.
+    Ok(json!({
+        "requestId": value["requestId"],
+        "skill": value["skill"],
+        "summary": value["summary"],
+        "intents": intents.iter().map(|i| json!({ "name": i["name"], "share": i["share"], "description": i["description"] })).collect::<Vec<_>>(),
+        "gaps": gaps.iter().map(|g| json!({ "kind": g["kind"], "note": g["note"] })).collect::<Vec<_>>(),
+        "suggestion": { "description": suggestion["description"], "triggers": triggers },
+    }))
 }
 
 /// 요청 파일과 쓰다 만 임시 파일(`.json.tmp`)을 모두 지운다. 없는 파일은 무시한다.
@@ -250,6 +258,10 @@ pub fn collect_results(conn: &Connection, paths: &Paths, min_age: Duration) -> R
             Err(e) => Err(e),
             Ok(bytes) => validate(&String::from_utf8_lossy(&bytes), &id, &skill),
         };
+        // 발화가 든 요청 파일을 먼저 지운다. 못 지우면 행을 대기로 두어 다음 확인 때 다시 시도하고, 다음 행으로 넘어간다.
+        if remove_request_file(paths, &id).is_err() {
+            continue;
+        }
         match outcome {
             Ok(value) => conn.execute(
                 "UPDATE judgements SET status='done', result_json=?1, completed_at=?2 WHERE request_id=?3",
@@ -260,7 +272,6 @@ pub fn collect_results(conn: &Connection, paths: &Paths, min_age: Duration) -> R
                 params![db::now_iso(), id],
             )?,
         };
-        remove_request_file(paths, &id)?;
         changed += 1;
     }
     Ok(changed)
@@ -271,13 +282,16 @@ pub fn expire_stale(conn: &Connection, paths: &Paths, max_age: chrono::Duration)
     let cutoff = (chrono::Utc::now() - max_age).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let mut st = conn.prepare("SELECT request_id FROM judgements WHERE kind='intent' AND status='pending' AND requested_at < ?1")?;
     let ids: Vec<String> = st.query_map([&cutoff], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut changed = 0;
     for id in &ids {
-        if is_request_id(id) {
-            remove_request_file(paths, id)?;
+        // 못 지운 요청 파일은 대기로 두고(다음에 다시 시도) 다른 요청의 만료를 막지 않는다.
+        if is_request_id(id) && remove_request_file(paths, id).is_err() {
+            continue;
         }
         conn.execute("UPDATE judgements SET status='expired', completed_at=?1 WHERE request_id=?2", params![db::now_iso(), id])?;
+        changed += 1;
     }
-    Ok(ids.len())
+    Ok(changed)
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -683,5 +697,103 @@ mod tests {
         conn.execute("INSERT INTO judgements(request_id,skills_json,status,requested_at) VALUES('ov','[\"a\",\"b\"]','done','2026-12-03T00:00:00.000Z')", []).unwrap();
         let ids: Vec<String> = list(&conn).unwrap().into_iter().map(|a| a.request_id).collect();
         assert_eq!(ids, vec![second, first]);
+    }
+
+    fn block_request_file(paths: &Paths, id: &str) {
+        let f = paths.requests_dir().join(format!("{id}.json"));
+        fs::remove_file(&f).unwrap();
+        fs::create_dir(&f).unwrap(); // 디렉터리는 remove_file 로 지워지지 않는다
+    }
+
+    fn unblock_request_file(paths: &Paths, id: &str) {
+        let f = paths.requests_dir().join(format!("{id}.json"));
+        fs::remove_dir(&f).unwrap();
+        fs::write(&f, "x").unwrap();
+    }
+
+    #[test]
+    fn an_unremovable_request_file_keeps_the_row_pending_and_does_not_stop_other_rows() {
+        let (_t, paths, conn) = setup();
+        let first = pending_request(&paths, &conn);
+        let second = create_request(&conn, &paths, "deep").unwrap();
+        block_request_file(&paths, &first);
+        for id in [&first, &second] {
+            fs::write(paths.results_dir().join(format!("{id}.json")), good(id)).unwrap();
+        }
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &first), "pending");
+        assert_eq!(status_of(&conn, &second), "done");
+        unblock_request_file(&paths, &first);
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &first), "done");
+        assert!(!request_exists(&paths, &first));
+    }
+
+    #[test]
+    fn an_unremovable_stale_request_does_not_stop_other_stale_ids_from_expiring() {
+        let (_t, paths, conn) = setup();
+        let first = pending_request(&paths, &conn);
+        let second = create_request(&conn, &paths, "deep").unwrap();
+        conn.execute("UPDATE judgements SET requested_at='2000-01-01T00:00:00.000Z'", []).unwrap();
+        block_request_file(&paths, &first);
+        assert_eq!(expire_stale(&conn, &paths, chrono::Duration::hours(24)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &first), "pending");
+        assert_eq!(status_of(&conn, &second), "expired");
+        unblock_request_file(&paths, &first);
+        assert_eq!(expire_stale(&conn, &paths, chrono::Duration::hours(24)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &first), "expired");
+        assert!(!request_exists(&paths, &first));
+    }
+
+    #[test]
+    fn cancel_also_deletes_a_leftover_tmp_request_file() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        let tmp = paths.requests_dir().join(format!("{id}.json.tmp"));
+        fs::write(&tmp, "x").unwrap();
+        crate::bridge::cancel(&conn, &paths, &id).unwrap();
+        assert!(!tmp.exists());
+    }
+
+    #[test]
+    fn unknown_fields_are_dropped_from_the_stored_and_listed_result() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        let mut v: serde_json::Value = serde_json::from_str(&good(&id)).unwrap();
+        v["extra"] = json!("끼어든 필드");
+        v["intents"][0]["bonus"] = json!("끼어든 필드");
+        v["gaps"][0]["bonus"] = json!(1);
+        v["suggestion"]["bonus"] = json!(1);
+        fs::write(paths.results_dir().join(format!("{id}.json")), v.to_string()).unwrap();
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 1);
+        let stored: String = conn.query_row("SELECT result_json FROM judgements WHERE request_id=?1", [&id], |r| r.get(0)).unwrap();
+        assert!(!stored.contains("끼어든") && !stored.contains("bonus") && !stored.contains("extra"));
+        let r = list(&conn).unwrap().remove(0).result.unwrap();
+        assert!(r.get("extra").is_none());
+        assert!(r["intents"][0].get("bonus").is_none());
+        assert_eq!(r["intents"][0]["name"], "버그 분석");
+        assert_eq!(r["suggestion"]["triggers"], json!(["오류 원인 분석"]));
+    }
+
+    #[test]
+    fn list_returns_nonzero_call_counts_from_meta() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        conn.execute("UPDATE judgements SET meta_json='{\"read\":7,\"total\":12}' WHERE request_id=?1", [&id]).unwrap();
+        let l = list(&conn).unwrap();
+        assert_eq!((l[0].read_calls, l[0].total_calls), (7, 12));
+    }
+
+    #[test]
+    fn values_exactly_at_the_limits_pass() {
+        let id = "0e9f5a0e-0000-4000-8000-000000000001";
+        let intent = json!({"name": "가".repeat(40), "share": "low", "description": "나".repeat(200)});
+        let gap = json!({"kind": "unused_trigger", "note": "다".repeat(200)});
+        let v = json!({
+            "requestId": id, "skill": "deep", "summary": "라".repeat(600),
+            "intents": vec![intent; 8], "gaps": vec![gap; 8],
+            "suggestion": {"description": "마".repeat(600), "triggers": vec!["바".repeat(80); 10]}
+        });
+        assert!(validate(&v.to_string(), id, "deep").is_ok());
     }
 }
