@@ -14,3 +14,4 @@ pub fn run() {
         .expect("error while running tauri application");
 }
 pub mod archive;
+pub mod bridge;
