@@ -1,13 +1,15 @@
 //! 스킬별 의도·개선 분석: 분석용 스킬, 요청 만들기, 결과 검증·수신, 만료, 목록.
 
-use crate::bridge::days_ago;
+use crate::bridge::{days_ago, is_request_id, stable_result};
 use crate::paths::{Paths, INTENT_SKILL};
 use crate::{db, stats, utterance};
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection};
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 const INTENT_SKILL_MD: &str = r#"---
 name: skill-dashboard-intent
@@ -147,6 +149,174 @@ pub fn create_request(conn: &Connection, paths: &Paths, name: &str) -> Result<St
         return Err(e.into());
     }
     Ok(id)
+}
+
+const MAX_INTENTS: usize = 8;
+const MAX_GAPS: usize = 8;
+const MAX_TRIGGERS: usize = 10;
+
+fn len_ok(value: &Value, max: usize) -> bool {
+    value.as_str().map_or(false, |s| s.chars().count() <= max)
+}
+
+fn text_field(value: &Value, max: usize, what: &str) -> std::result::Result<(), String> {
+    if len_ok(value, max) {
+        Ok(())
+    } else {
+        Err(format!("{what}이(가) 문자열이 아니거나 {max}자를 넘습니다"))
+    }
+}
+
+/// 분석 결과 JSON을 검사한다. 앱은 결과를 일반 텍스트로만 보여 주므로 여기서는 모양과 길이만 본다.
+pub fn validate(text: &str, request_id: &str, skill: &str) -> std::result::Result<Value, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let value: Value = serde_json::from_str(text).map_err(|e| format!("JSON이 아닙니다: {e}"))?;
+    if !value.is_object() {
+        return Err("최상위가 객체가 아닙니다".into());
+    }
+    if value["requestId"].as_str() != Some(request_id) {
+        return Err("requestId가 요청과 다릅니다".into());
+    }
+    if value["skill"].as_str() != Some(skill) {
+        return Err("skill이 요청과 다릅니다".into());
+    }
+    text_field(&value["summary"], 600, "summary")?;
+
+    let intents = value["intents"].as_array().ok_or("intents가 배열이 아닙니다")?;
+    if intents.len() > MAX_INTENTS {
+        return Err(format!("intents가 {MAX_INTENTS}개를 넘습니다"));
+    }
+    for i in intents {
+        if !i["name"].as_str().map_or(false, |s| !s.is_empty()) {
+            return Err("intents의 name이 비어 있습니다".into());
+        }
+        text_field(&i["name"], 40, "intents의 name")?;
+        if !matches!(i["share"].as_str(), Some("high" | "medium" | "low")) {
+            return Err("intents의 share 값이 올바르지 않습니다".into());
+        }
+        text_field(&i["description"], 200, "intents의 description")?;
+    }
+
+    let gaps = value["gaps"].as_array().ok_or("gaps가 배열이 아닙니다")?;
+    if gaps.len() > MAX_GAPS {
+        return Err(format!("gaps가 {MAX_GAPS}개를 넘습니다"));
+    }
+    for g in gaps {
+        if !matches!(g["kind"].as_str(), Some("out_of_scope" | "unused_trigger" | "ambiguous")) {
+            return Err("gaps의 kind 값이 올바르지 않습니다".into());
+        }
+        text_field(&g["note"], 200, "gaps의 note")?;
+    }
+
+    let suggestion = &value["suggestion"];
+    if !suggestion.is_object() {
+        return Err("suggestion이 객체가 아닙니다".into());
+    }
+    text_field(&suggestion["description"], 600, "suggestion의 description")?;
+    let triggers = suggestion["triggers"].as_array().ok_or("triggers가 배열이 아닙니다")?;
+    if triggers.len() > MAX_TRIGGERS {
+        return Err(format!("triggers가 {MAX_TRIGGERS}개를 넘습니다"));
+    }
+    for t in triggers {
+        text_field(t, 80, "triggers의 문구")?;
+    }
+    Ok(value)
+}
+
+/// 요청 파일과 쓰다 만 임시 파일(`.json.tmp`)을 모두 지운다. 없는 파일은 무시한다.
+fn remove_request_file(paths: &Paths, id: &str) -> Result<()> {
+    for name in [format!("{id}.json"), format!("{id}.json.tmp")] {
+        match fs::remove_file(paths.requests_dir().join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// 대기 중인 의도 분석의 결과 파일을 확인한다. 결과가 나오면(성공이든 형식 오류든) 발화가 든 요청 파일을 지운다.
+pub fn collect_results(conn: &Connection, paths: &Paths, min_age: Duration) -> Result<usize> {
+    let mut st = conn.prepare("SELECT request_id, skills_json FROM judgements WHERE kind='intent' AND status='pending'")?;
+    let pending: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut changed = 0;
+    for (id, skills_json) in pending {
+        if !is_request_id(&id) {
+            continue;
+        }
+        let skill = serde_json::from_str::<Vec<String>>(&skills_json).ok().and_then(|v| v.into_iter().next()).unwrap_or_default();
+        let file = paths.results_dir().join(format!("{id}.json"));
+        let Some(read) = stable_result(&file, min_age) else { continue };
+        let outcome = match read {
+            Err(e) => Err(e),
+            Ok(bytes) => validate(&String::from_utf8_lossy(&bytes), &id, &skill),
+        };
+        match outcome {
+            Ok(value) => conn.execute(
+                "UPDATE judgements SET status='done', result_json=?1, completed_at=?2 WHERE request_id=?3",
+                params![value.to_string(), db::now_iso(), id],
+            )?,
+            Err(_) => conn.execute(
+                "UPDATE judgements SET status='invalid', completed_at=?1 WHERE request_id=?2",
+                params![db::now_iso(), id],
+            )?,
+        };
+        remove_request_file(paths, &id)?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
+/// `max_age`보다 오래 결과가 없는 대기 요청을 `expired` 로 바꾸고 요청 파일을 지운다.
+pub fn expire_stale(conn: &Connection, paths: &Paths, max_age: chrono::Duration) -> Result<usize> {
+    let cutoff = (chrono::Utc::now() - max_age).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut st = conn.prepare("SELECT request_id FROM judgements WHERE kind='intent' AND status='pending' AND requested_at < ?1")?;
+    let ids: Vec<String> = st.query_map([&cutoff], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for id in &ids {
+        if is_request_id(id) {
+            remove_request_file(paths, id)?;
+        }
+        conn.execute("UPDATE judgements SET status='expired', completed_at=?1 WHERE request_id=?2", params![db::now_iso(), id])?;
+    }
+    Ok(ids.len())
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct IntentAnalysis {
+    pub request_id: String,
+    pub skill: String,
+    pub status: String,
+    pub result: Option<Value>,
+    pub read_calls: i64,
+    pub total_calls: i64,
+    pub requested_at: String,
+    pub completed_at: Option<String>,
+}
+
+pub fn list(conn: &Connection) -> Result<Vec<IntentAnalysis>> {
+    let mut st = conn.prepare(
+        "SELECT request_id, skills_json, status, result_json, meta_json, requested_at, completed_at
+         FROM judgements WHERE kind='intent' ORDER BY requested_at DESC, rowid DESC",
+    )?;
+    let rows = st
+        .query_map([], |r| {
+            let skills_json: String = r.get(1)?;
+            let result_json: Option<String> = r.get(3)?;
+            let meta_json: Option<String> = r.get(4)?;
+            let meta: Value = meta_json.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+            Ok(IntentAnalysis {
+                request_id: r.get(0)?,
+                skill: serde_json::from_str::<Vec<String>>(&skills_json).ok().and_then(|v| v.into_iter().next()).unwrap_or_default(),
+                status: r.get(2)?,
+                result: result_json.and_then(|t| serde_json::from_str(&t).ok()),
+                read_calls: meta["read"].as_i64().unwrap_or(0),
+                total_calls: meta["total"].as_i64().unwrap_or(0),
+                requested_at: r.get(5)?,
+                completed_at: r.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -348,5 +518,170 @@ mod tests {
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM judgements", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
         assert_eq!(fs::read_dir(paths.requests_dir()).unwrap().count(), 0);
+    }
+
+    use std::time::Duration;
+
+    fn good(id: &str) -> String {
+        json!({
+            "requestId": id, "skill": "deep", "summary": "요약",
+            "intents": [{"name": "버그 분석", "share": "high", "description": "로그인 오류 원인을 찾는다"}],
+            "gaps": [{"kind": "out_of_scope", "note": "설명에 없는 문서 작성에도 쓰인다"}],
+            "suggestion": {"description": "고친 설명", "triggers": ["오류 원인 분석"]}
+        })
+        .to_string()
+    }
+
+    fn pending_request(paths: &Paths, conn: &Connection) -> String {
+        add_skill(conn, "deep", "personal", "C:\\s\\deep\\SKILL.md");
+        create_request(conn, paths, "deep").unwrap()
+    }
+
+    fn status_of(conn: &Connection, id: &str) -> String {
+        conn.query_row("SELECT status FROM judgements WHERE request_id=?1", [id], |r| r.get(0)).unwrap()
+    }
+
+    fn request_exists(paths: &Paths, id: &str) -> bool {
+        paths.requests_dir().join(format!("{id}.json")).exists()
+    }
+
+    #[test]
+    fn validate_accepts_a_complete_result_and_an_empty_one() {
+        let id = "0e9f5a0e-0000-4000-8000-000000000001";
+        assert!(validate(&good(id), id, "deep").is_ok());
+        let empty = json!({"requestId": id, "skill": "deep", "summary": "", "intents": [], "gaps": [], "suggestion": {"description": "", "triggers": []}}).to_string();
+        assert!(validate(&empty, id, "deep").is_ok());
+        assert!(validate(&format!("\u{feff}{}", good(id)), id, "deep").is_ok(), "BOM");
+    }
+
+    #[test]
+    fn validate_rejects_wrong_identity_shape_and_limits() {
+        let id = "0e9f5a0e-0000-4000-8000-000000000001";
+        let with = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v: serde_json::Value = serde_json::from_str(&good(id)).unwrap();
+            f(&mut v);
+            v.to_string()
+        };
+        assert!(validate("not json", id, "deep").is_err());
+        assert!(validate("[]", id, "deep").is_err());
+        assert!(validate(&good(id), "other-id", "deep").is_err(), "requestId");
+        assert!(validate(&good(id), id, "another").is_err(), "skill");
+        assert!(validate(&with(&|v| v["summary"] = json!("가".repeat(601))), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["summary"] = json!("가".repeat(600))), id, "deep").is_ok());
+        assert!(validate(&with(&|v| v["intents"] = json!(vec![json!({"name":"a","share":"high","description":"d"}); 9])), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["intents"][0]["share"] = json!("huge")), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["intents"][0]["name"] = json!("가".repeat(41))), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["intents"][0]["name"] = json!("")), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["intents"][0]["description"] = json!("가".repeat(201))), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["gaps"][0]["kind"] = json!("weird")), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["gaps"][0]["note"] = json!("가".repeat(201))), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["gaps"] = json!(vec![json!({"kind":"ambiguous","note":"n"}); 9])), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["suggestion"]["description"] = json!("가".repeat(601))), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["suggestion"]["triggers"] = json!(vec!["t"; 11])), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["suggestion"]["triggers"] = json!(["가".repeat(81)])), id, "deep").is_err());
+        assert!(validate(&with(&|v| v["suggestion"]["triggers"] = json!([1])), id, "deep").is_err());
+        assert!(validate(&with(&|v| { v.as_object_mut().unwrap().remove("suggestion"); }), id, "deep").is_err());
+    }
+
+    #[test]
+    fn a_good_result_marks_done_and_removes_the_request_file() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        assert!(request_exists(&paths, &id));
+        fs::write(paths.results_dir().join(format!("{id}.json")), good(&id)).unwrap();
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &id), "done");
+        assert!(!request_exists(&paths, &id), "요청 파일(발화 포함)이 남으면 안 된다");
+        let listed = list(&conn).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].skill, "deep");
+        assert_eq!(listed[0].status, "done");
+        assert_eq!(listed[0].result.as_ref().unwrap()["summary"], "요약");
+        assert_eq!((listed[0].read_calls, listed[0].total_calls), (0, 0));
+    }
+
+    #[test]
+    fn a_malformed_result_marks_invalid_and_still_removes_the_request_file() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        fs::write(paths.results_dir().join(format!("{id}.json")), "{\"requestId\":\"x\"}").unwrap();
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &id), "invalid");
+        assert!(!request_exists(&paths, &id));
+    }
+
+    #[test]
+    fn an_oversized_result_is_invalid_without_reading_and_removes_the_request_file() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        fs::write(paths.results_dir().join(format!("{id}.json")), vec![b'a'; (crate::bridge::MAX_RESULT_BYTES + 1) as usize]).unwrap();
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &id), "invalid");
+        assert!(!request_exists(&paths, &id));
+    }
+
+    #[test]
+    fn a_fresh_result_file_stays_pending_and_keeps_the_request_file() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        fs::write(paths.results_dir().join(format!("{id}.json")), good(&id)).unwrap();
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(3600)).unwrap(), 0);
+        assert_eq!(status_of(&conn, &id), "pending");
+        assert!(request_exists(&paths, &id));
+    }
+
+    #[test]
+    fn cancel_removes_the_request_file_and_the_row() {
+        let (_t, paths, conn) = setup();
+        let id = pending_request(&paths, &conn);
+        crate::bridge::cancel(&conn, &paths, &id).unwrap();
+        assert!(!request_exists(&paths, &id));
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM judgements", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn stale_pending_requests_expire_and_lose_their_request_file_but_fresh_ones_stay() {
+        let (_t, paths, conn) = setup();
+        let old = pending_request(&paths, &conn);
+        conn.execute("UPDATE judgements SET requested_at='2000-01-01T00:00:00.000Z' WHERE request_id=?1", [&old]).unwrap();
+        let fresh = create_request(&conn, &paths, "deep").unwrap();
+        assert_eq!(expire_stale(&conn, &paths, chrono::Duration::hours(24)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &old), "expired");
+        assert!(!request_exists(&paths, &old));
+        assert_eq!(status_of(&conn, &fresh), "pending");
+        assert!(request_exists(&paths, &fresh));
+        assert_eq!(expire_stale(&conn, &paths, chrono::Duration::hours(24)).unwrap(), 0, "두 번째 실행은 바꿀 것이 없다");
+    }
+
+    #[test]
+    fn a_leftover_tmp_request_file_is_deleted_on_expiry_and_on_collecting_a_good_result() {
+        let (_t, paths, conn) = setup();
+        let old = pending_request(&paths, &conn);
+        conn.execute("UPDATE judgements SET requested_at='2000-01-01T00:00:00.000Z' WHERE request_id=?1", [&old]).unwrap();
+        let old_tmp = paths.requests_dir().join(format!("{old}.json.tmp"));
+        fs::write(&old_tmp, "x").unwrap();
+        assert_eq!(expire_stale(&conn, &paths, chrono::Duration::hours(24)).unwrap(), 1);
+        assert!(!old_tmp.exists(), "만료 때 .tmp 도 지운다");
+
+        let id = create_request(&conn, &paths, "deep").unwrap();
+        let tmp = paths.requests_dir().join(format!("{id}.json.tmp"));
+        fs::write(&tmp, "x").unwrap();
+        fs::write(paths.results_dir().join(format!("{id}.json")), good(&id)).unwrap();
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 1);
+        assert_eq!(status_of(&conn, &id), "done");
+        assert!(!tmp.exists(), "결과 수신 때 .tmp 도 지운다");
+    }
+
+    #[test]
+    fn list_is_newest_first_and_only_intent_rows() {
+        let (_t, paths, conn) = setup();
+        let first = pending_request(&paths, &conn);
+        conn.execute("UPDATE judgements SET requested_at='2026-12-01T00:00:00.000Z' WHERE request_id=?1", [&first]).unwrap();
+        let second = create_request(&conn, &paths, "deep").unwrap();
+        conn.execute("UPDATE judgements SET requested_at='2026-12-02T00:00:00.000Z' WHERE request_id=?1", [&second]).unwrap();
+        conn.execute("INSERT INTO judgements(request_id,skills_json,status,requested_at) VALUES('ov','[\"a\",\"b\"]','done','2026-12-03T00:00:00.000Z')", []).unwrap();
+        let ids: Vec<String> = list(&conn).unwrap().into_iter().map(|a| a.request_id).collect();
+        assert_eq!(ids, vec![second, first]);
     }
 }
