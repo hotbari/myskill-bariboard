@@ -1,4 +1,5 @@
-use crate::{archive, bridge, db, ingest, overlap, scanner, stats, AppState};
+use crate::paths::INTENT_SKILL;
+use crate::{archive, bridge, db, ingest, intent, overlap, scanner, stats, AppState};
 use serde::Serialize;
 use std::time::Duration;
 use tauri::State;
@@ -18,6 +19,7 @@ pub struct Status {
     pub plugins_warning: bool,
     pub extra_dirs: Vec<String>,
     pub judge_installed: bool,
+    pub intent_installed: bool,
     pub deep_link_registered: bool,
 }
 
@@ -46,6 +48,7 @@ pub fn status_of(state: &AppState) -> anyhow::Result<Status> {
         plugins_warning: db::get_setting(&conn, "plugins_warning")?.as_deref() == Some("1"),
         extra_dirs: scanner::extra_dirs(&conn)?,
         judge_installed: bridge::judge_installed(&state.paths),
+        intent_installed: intent::intent_installed(&state.paths),
         deep_link_registered: bridge::deep_link_registered(),
     })
 }
@@ -151,6 +154,34 @@ pub fn cancel_judgement(state: State<'_, AppState>, request_id: String) -> Resul
     text(bridge::cancel(&conn, &state.paths, &request_id))
 }
 
+#[tauri::command(async)]
+pub fn install_intent(state: State<'_, AppState>) -> Result<(), String> {
+    text(intent::install_intent_skill(&state.paths))
+}
+
+#[tauri::command(async)]
+pub fn request_intent_analysis(state: State<'_, AppState>, name: String) -> Result<JudgeStart, String> {
+    if !intent::intent_installed(&state.paths) {
+        return Err("분석용 스킬이 설치되지 않았습니다".to_string());
+    }
+    let request_id = {
+        let conn = state.db.lock().unwrap();
+        // 오래된 대기 요청(발화가 든 파일)을 새 요청을 만들기 전에 정리한다.
+        text(intent::expire_stale(&conn, &state.paths, chrono::Duration::hours(24)))?;
+        text(intent::create_request(&conn, &state.paths, &name))?
+    };
+    let url = bridge::deep_link_url_for(INTENT_SKILL, &request_id, &state.paths.workspace_dir());
+    let opened = bridge::deep_link_registered() && bridge::open_deep_link(&url);
+    Ok(JudgeStart { command: bridge::slash_command_for(INTENT_SKILL, &request_id), request_id, opened })
+}
+
+#[tauri::command(async)]
+pub fn poll_intent_analyses(state: State<'_, AppState>) -> Result<Vec<intent::IntentAnalysis>, String> {
+    let conn = state.db.lock().unwrap();
+    text(intent::collect_results(&conn, &state.paths, RESULT_MIN_AGE))?;
+    text(intent::list(&conn))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +195,14 @@ mod tests {
         paths.ensure_dirs().unwrap();
         let conn = db::open_in_memory().unwrap();
         (tmp, AppState { db: Mutex::new(conn), paths })
+    }
+
+    #[test]
+    fn status_reports_whether_the_intent_skill_is_installed() {
+        let (_t, st) = state();
+        assert!(!status_of(&st).unwrap().intent_installed);
+        crate::intent::install_intent_skill(&st.paths).unwrap();
+        assert!(status_of(&st).unwrap().intent_installed);
     }
 
     #[test]

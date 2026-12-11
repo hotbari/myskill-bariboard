@@ -23,6 +23,8 @@ pub fn run() {
     let paths = paths::Paths::from_env().expect("USERPROFILE 또는 APPDATA 환경변수를 찾지 못했습니다");
     paths.ensure_dirs().expect("데이터 폴더를 만들지 못했습니다");
     let conn = db::open(&paths.db_file()).expect("데이터베이스를 열지 못했습니다");
+    // 24시간 넘게 결과가 없는 의도 분석 요청(발화가 든 파일)을 시작할 때 정리한다.
+    let _ = intent::expire_stale(&conn, &paths, chrono::Duration::hours(24));
 
     tauri::Builder::default()
         .manage(AppState { db: Mutex::new(conn), paths })
@@ -39,6 +41,9 @@ pub fn run() {
             commands::request_judgement,
             commands::poll_judgements,
             commands::cancel_judgement,
+            commands::install_intent,
+            commands::request_intent_analysis,
+            commands::poll_intent_analyses,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
