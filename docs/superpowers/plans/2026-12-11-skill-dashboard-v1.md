@@ -2666,7 +2666,7 @@ git commit -m "feat: judgement requests via deep link with result validation"
 | `poll_judgements` | 없음 | `Vec<Judgement>` |
 | `cancel_judgement` | `requestId: String` | `()` |
 
-  - `Status { claude_dir_found: bool, claude_dir: String, last_ingest: Option<String>, first_record: Option<String>, parse_errors: i64, plugins_warning: bool, extra_dirs: Vec<String>, judge_installed: bool, deep_link_registered: bool }` (camelCase)
+  - `Status { claude_dir_found: bool, claude_dir: String, last_ingest: Option<String>, first_record: Option<String>, parse_errors: i64, ingest_failed_files: i64, plugins_warning: bool, extra_dirs: Vec<String>, judge_installed: bool, deep_link_registered: bool }` (camelCase). `ingest_failed_files`는 Task 3의 설정 키 `ingest_failed_files`(없으면 0)
   - `JudgeStart { request_id: String, command: String, opened: bool }` (camelCase)
   - 모든 명령의 오류 타입은 `String`.
 
@@ -2716,6 +2716,7 @@ mod tests {
         assert!(status.last_ingest.is_some());
         assert_eq!(status.first_record.as_deref(), Some("2026-11-01T00:00:00.000Z"));
         assert_eq!(status.parse_errors, 1);
+        assert_eq!(status.ingest_failed_files, 0);
         assert!(!status.plugins_warning);
 
         let conn = st.db.lock().unwrap();
@@ -2804,6 +2805,7 @@ pub struct Status {
     pub last_ingest: Option<String>,
     pub first_record: Option<String>,
     pub parse_errors: i64,
+    pub ingest_failed_files: i64,
     pub plugins_warning: bool,
     pub extra_dirs: Vec<String>,
     pub judge_installed: bool,
@@ -2831,6 +2833,7 @@ pub fn status_of(state: &AppState) -> anyhow::Result<Status> {
         last_ingest: db::get_setting(&conn, "last_ingest")?,
         first_record: db::get_setting(&conn, "first_record")?,
         parse_errors,
+        ingest_failed_files: db::get_setting(&conn, "ingest_failed_files")?.and_then(|v| v.parse().ok()).unwrap_or(0),
         plugins_warning: db::get_setting(&conn, "plugins_warning")?.as_deref() == Some("1"),
         extra_dirs: scanner::extra_dirs(&conn)?,
         judge_installed: bridge::judge_installed(&state.paths),
@@ -3016,6 +3019,7 @@ export interface Status {
   lastIngest: string | null;
   firstRecord: string | null;
   parseErrors: number;
+  ingestFailedFiles: number;
   pluginsWarning: boolean;
   extraDirs: string[];
   judgeInstalled: boolean;
@@ -3105,7 +3109,7 @@ import SkillList from "./SkillList";
 
 const status: Status = {
   claudeDirFound: true, claudeDir: "C:\\c", lastIngest: "2026-12-11T00:00:00.000Z", firstRecord: "2026-10-01T08:24:00.000Z",
-  parseErrors: 0, pluginsWarning: false, extraDirs: [], judgeInstalled: false, deepLinkRegistered: true,
+  parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: [], judgeInstalled: false, deepLinkRegistered: true,
 };
 
 const report: SkillReport = {
@@ -3626,6 +3630,9 @@ export default function StatusPage({ status, busy, onRefresh }: Props) {
           </tr>
         </tbody>
       </table>
+      {status.ingestFailedFiles > 0 && (
+        <p className="error">세션 기록 파일 {status.ingestFailedFiles}개를 읽지 못했습니다. 그 파일의 호출 횟수가 빠져 있을 수 있습니다. 다른 프로그램이 파일을 쓰고 있지 않은지 확인하고 새로 고침하세요.</p>
+      )}
       {status.pluginsWarning && <p className="error">플러그인 설치 목록 형식을 읽지 못해 플러그인 스킬을 표시하지 않았습니다.</p>}
       <h3>추가로 스캔할 프로젝트 폴더</h3>
       <p className="note">한 줄에 폴더 하나. 세션 기록에 나온 프로젝트는 자동으로 포함됩니다.</p>
