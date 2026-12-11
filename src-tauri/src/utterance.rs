@@ -43,24 +43,31 @@ fn plain_user_text(v: &Value) -> Option<String> {
     if v["isMeta"] == true || v["isSidechain"] == true {
         return None;
     }
+    fn kept(s: &str) -> Option<&str> {
+        let t = s.trim();
+        let skip = t.is_empty()
+            || ["<command-", "<local-command", "<bash-", "<system-reminder", "[Request interrupted"].iter().any(|p| t.starts_with(p));
+        if skip {
+            None
+        } else {
+            Some(t)
+        }
+    }
     let text = match &v["message"]["content"] {
-        Value::String(s) => s.clone(),
+        Value::String(s) => kept(s)?.to_string(),
         Value::Array(items) => {
             if items.iter().any(|i| i["type"] == "tool_result") {
                 return None;
             }
-            items.iter().filter(|i| i["type"] == "text").filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join("\n")
+            let parts: Vec<&str> = items.iter().filter(|i| i["type"] == "text").filter_map(|i| i["text"].as_str()).filter_map(kept).collect();
+            if parts.is_empty() {
+                return None;
+            }
+            parts.join("\n")
         }
         _ => return None,
     };
-    let t = text.trim();
-    let skip = t.is_empty()
-        || ["<command-", "<local-command", "<bash-", "<system-reminder", "[Request interrupted"].iter().any(|p| t.starts_with(p));
-    if skip {
-        None
-    } else {
-        Some(t.to_string())
-    }
+    Some(text)
 }
 
 /// 사용자가 명령으로 부른 기록이면 명령 인자(없으면 빈 글)를 돌려준다. 명령 기록이 아니면 None.
@@ -236,7 +243,7 @@ mod tests {
         json!({"type":"user","uuid":"x","message":{"content":text}})
     }
     fn tool_result() -> Value {
-        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t0","content":"결과 본문"}]}})
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t0","content":"결과 본문"},{"type":"text","text":"도구 결과와 같이 온 글"}]}})
     }
     fn model_call(id: &str, skill: &str) -> Value {
         json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":id,"name":"Skill","input":{"skill":skill}}]}})
@@ -292,6 +299,42 @@ mod tests {
         );
         let c = collect(&conn, &paths, &names(&["deep"])).unwrap();
         assert_eq!(c.samples[0].utterance.as_deref(), Some("API 오류 원인을 찾아줘"));
+    }
+
+    #[test]
+    fn tool_result_record_is_not_an_utterance_even_with_a_text_item() {
+        let (_t, paths, conn) = setup();
+        invoke(&conn, "deep", "2026-11-01T00:00:00.000Z", "s1", "model", "t1");
+        write_lines(&session_file(&paths, "s1"), &[tool_result(), model_call("t1", "deep")]);
+        let c = collect(&conn, &paths, &names(&["deep"])).unwrap();
+        assert_eq!(c.samples[0].utterance, None);
+    }
+
+    #[test]
+    fn unfinished_last_line_is_dropped_but_finished_one_is_read() {
+        let (_t, paths, conn) = setup();
+        invoke(&conn, "deep", "2026-11-01T00:00:00.000Z", "done", "model", "t1");
+        invoke(&conn, "deep", "2026-11-02T00:00:00.000Z", "open", "model", "t2");
+        write_lines(&session_file(&paths, "done"), &[user_text("요청"), model_call("t1", "deep")]);
+        let open = session_file(&paths, "open");
+        let text = format!("{}\n{}", user_text("요청"), model_call("t2", "deep"));
+        fs::write(&open, text).unwrap();
+        let c = collect(&conn, &paths, &names(&["deep"])).unwrap();
+        assert_eq!(c.samples[0].utterance, None); // t2, 개행 없는 마지막 줄
+        assert_eq!(c.samples[1].utterance.as_deref(), Some("요청")); // t1
+    }
+
+    #[test]
+    fn array_content_keeps_the_human_item_after_a_system_reminder_item() {
+        let (_t, paths, conn) = setup();
+        invoke(&conn, "deep", "2026-11-01T00:00:00.000Z", "s1", "model", "t1");
+        let mixed = json!({"type":"user","message":{"content":[
+            {"type":"text","text":"<system-reminder>자동 삽입</system-reminder>"},
+            {"type":"text","text":"진짜 요청"}
+        ]}});
+        write_lines(&session_file(&paths, "s1"), &[mixed, model_call("t1", "deep")]);
+        let c = collect(&conn, &paths, &names(&["deep"])).unwrap();
+        assert_eq!(c.samples[0].utterance.as_deref(), Some("진짜 요청"));
     }
 
     #[test]
