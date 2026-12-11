@@ -3,6 +3,7 @@ pub mod paths;
 pub mod frontmatter;
 pub mod scanner;
 pub mod ingest;
+pub mod stats;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
