@@ -38,6 +38,7 @@ export default function App() {
     try {
       setStatus(await api.getStatus());
       setVersion((v) => v + 1);
+      setError("");
     } catch (e) {
       setError(String(e));
     }
@@ -76,7 +77,7 @@ export default function App() {
       {error && <p className="error">{error}</p>}
       {tab === "skills" && <SkillList status={status} version={version} onChanged={changed} />}
       {tab === "overlaps" && <Overlaps status={status} version={version} onChanged={changed} />}
-      {tab === "archive" && <ArchivePage version={version} onChanged={refresh} />}
+      {tab === "archive" && <ArchivePage version={version} onChanged={changed} />}
       {tab === "status" && <StatusPage status={status} busy={busy} onRefresh={refresh} />}
     </main>
   );

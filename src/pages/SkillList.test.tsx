@@ -12,18 +12,18 @@ vi.mock("../api", async (original) => {
 import SkillList from "./SkillList";
 
 const status: Status = {
-  claudeDirFound: true, claudeDir: "C:\c", lastIngest: "2026-12-11T00:00:00.000Z", firstRecord: "2026-10-01T08:24:00.000Z",
+  claudeDirFound: true, claudeDir: "C:\\c", lastIngest: "2026-12-11T00:00:00.000Z", firstRecord: "2026-10-01T08:24:00.000Z",
   parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: [], judgeInstalled: false, deepLinkRegistered: true,
 };
 
 const report: SkillReport = {
   rows: [
     { invokeName: "deep", source: "personal", description: "무거운 작업", hasFrontmatter: true,
-      locations: [{ path: "C:\c\skills\deep\SKILL.md", archivable: true }], callsUser: 3, callsModel: 1, lastUsed: "2026-12-01T00:00:00.000Z" },
+      locations: [{ path: "C:\\c\\skills\\deep\\SKILL.md", archivable: true }], callsUser: 3, callsModel: 1, lastUsed: "2026-12-01T00:00:00.000Z" },
     { invokeName: "idle", source: "personal", description: "안 쓰는 스킬", hasFrontmatter: true,
-      locations: [{ path: "C:\c\skills\idle\SKILL.md", archivable: true }], callsUser: 0, callsModel: 0, lastUsed: null },
+      locations: [{ path: "C:\\c\\skills\\idle\\SKILL.md", archivable: true }], callsUser: 0, callsModel: 0, lastUsed: null },
     { invokeName: "superpowers:brainstorming", source: "plugin", description: "설계", hasFrontmatter: true,
-      locations: [{ path: "C:\p\SKILL.md", archivable: false }], callsUser: 0, callsModel: 0, lastUsed: null },
+      locations: [{ path: "C:\\p\\SKILL.md", archivable: false }], callsUser: 0, callsModel: 0, lastUsed: null },
   ],
   unknown: [{ invokeName: "deleted-skill", calls: 2, lastUsed: "2026-11-01T00:00:00.000Z" }],
 };
@@ -63,6 +63,7 @@ test("changing the period reloads with a cutoff date", async () => {
   render(<SkillList status={status} version={0} onChanged={() => {}} />);
   await screen.findByText("deep");
   fireEvent.change(screen.getByLabelText("기간"), { target: { value: "30" } });
+  await vi.waitFor(() => expect(getReport.mock.calls.length).toBeGreaterThan(1));
   await screen.findByText("deep");
   const since = getReport.mock.calls[getReport.mock.calls.length - 1][0] as string;
   const days = (Date.now() - new Date(since).getTime()) / 86_400_000;
@@ -76,7 +77,7 @@ test("archive button is disabled for plugin skills and calls archive for persona
   const buttons = screen.getAllByRole("button", { name: "보관" }) as HTMLButtonElement[];
   expect(buttons.map((b) => b.disabled)).toEqual([false, false, true]);
   fireEvent.click(buttons[1]);
-  await vi.waitFor(() => expect(archiveSkill).toHaveBeenCalledWith("C:\c\skills\idle\SKILL.md"));
+  await vi.waitFor(() => expect(archiveSkill).toHaveBeenCalledWith("C:\\c\\skills\\idle\\SKILL.md"));
   await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
 });
 

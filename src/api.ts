@@ -103,3 +103,10 @@ export const SOURCE_LABEL: Record<Source, string> = {
 export function day(iso: string | null): string {
   return iso ? iso.slice(0, 10) : "-";
 }
+
+export const WHY_NOT: Record<Source, string> = {
+  personal: "",
+  project: "",
+  plugin: "플러그인 스킬은 플러그인 단위로만 끌 수 있습니다",
+  synced: "계정 동기화 스킬은 계정에서 다시 내려옵니다",
+};

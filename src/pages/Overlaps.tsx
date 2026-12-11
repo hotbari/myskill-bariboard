@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Judgement, type OverlapGroup, type SkillReport, type Status, type Verdict } from "../api";
+import { api, WHY_NOT, type Judgement, type OverlapGroup, type SkillReport, type Status, type Verdict } from "../api";
 
 const VERDICT_LABEL: Record<Verdict, string> = { keep: "유지", archive: "보관 권고", merge: "통합 권고" };
 const STATUS_LABEL: Record<Judgement["status"], string> = { pending: "대기 중", done: "완료", invalid: "형식 오류" };
@@ -17,6 +17,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
   const [consentFor, setConsentFor] = useState<string[] | null>(null);
   const [manual, setManual] = useState("");
   const [error, setError] = useState("");
+  const [copyFailed, setCopyFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -31,19 +32,40 @@ export default function Overlaps({ status, version, onChanged }: Props) {
   const waiting = judgements.some((j) => j.status === "pending");
   useEffect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => api.pollJudgements().then(setJudgements, () => {}), 2000);
-    return () => clearInterval(timer);
+    let live = true;
+    const timer = setInterval(
+      () =>
+        api.pollJudgements().then(
+          (j) => live && setJudgements(j),
+          (e) => live && setError(String(e)),
+        ),
+      2000,
+    );
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
   }, [waiting]);
 
   async function request(names: string[]) {
     setError("");
     setManual("");
+    setCopyFailed(false);
     try {
       const start = await api.requestJudgement(names);
       if (!start.opened) setManual(start.command);
       setJudgements(await api.pollJudgements());
     } catch (e) {
       setError(String(e));
+    }
+  }
+
+  async function copy() {
+    setCopyFailed(false);
+    try {
+      await navigator.clipboard.writeText(manual);
+    } catch {
+      setCopyFailed(true);
     }
   }
 
@@ -110,7 +132,8 @@ export default function Overlaps({ status, version, onChanged }: Props) {
             폴더: <code>%APPDATA%\SkillDashboard\workspace</code>
           </p>
           <input readOnly value={manual} onFocus={(e) => e.target.select()} />{" "}
-          <button onClick={() => navigator.clipboard.writeText(manual).catch(() => {})}>명령 복사</button>
+          <button onClick={copy}>명령 복사</button>
+          {copyFailed && <p className="error">복사하지 못했습니다. 위 명령을 직접 선택해 복사하세요.</p>}
         </div>
       )}
       {groups.length === 0 && <p>설명이 겹치는 스킬 묶음이 없습니다.</p>}
@@ -149,6 +172,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
                             <button disabled={!l.archivable} onClick={() => archive(l.path)}>
                               보관
                             </button>
+                            {!l.archivable && WHY_NOT[r.source] && <span className="note">{WHY_NOT[r.source]}</span>}
                           </div>
                         ))}
                       </div>

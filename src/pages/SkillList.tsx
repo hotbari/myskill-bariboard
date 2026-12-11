@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, day, SOURCE_LABEL, type SkillReport, type Source, type Status } from "../api";
+import { api, day, SOURCE_LABEL, WHY_NOT, type SkillReport, type Source, type Status } from "../api";
 
 type Period = "30" | "90" | "all";
 
@@ -7,13 +7,6 @@ function sinceFor(period: Period): string | null {
   if (period === "all") return null;
   return new Date(Date.now() - Number(period) * 86_400_000).toISOString();
 }
-
-const WHY_NOT: Record<Source, string> = {
-  personal: "",
-  project: "",
-  plugin: "플러그인 스킬은 플러그인 단위로만 끌 수 있습니다",
-  synced: "계정 동기화 스킬은 계정에서 다시 내려옵니다",
-};
 
 interface Props {
   status: Status;
@@ -31,7 +24,11 @@ export default function SkillList({ status, version, onChanged }: Props) {
   useEffect(() => {
     let live = true;
     api.getReport(sinceFor(period)).then(
-      (r) => live && setReport(r),
+      (r) => {
+        if (!live) return;
+        setReport(r);
+        setError("");
+      },
       (e) => live && setError(String(e)),
     );
     return () => {
@@ -79,7 +76,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
         <label>
           <input type="checkbox" aria-label="호출 0회만" checked={zeroOnly} onChange={(e) => setZeroOnly(e.target.checked)} /> 호출 0회만
         </label>
-        <span className="note">{day(status.firstRecord)} 이후 기록 기준 · 스킬 {rows.length}개</span>
+        <span className="note">{status.firstRecord ? `${day(status.firstRecord)} 이후 기록 기준` : "기록 시작일 없음"} · 스킬 {rows.length}개</span>
       </div>
       {error && <p className="error">{error}</p>}
       <table>
@@ -114,6 +111,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
                     <button disabled={!l.archivable} title={l.archivable ? "" : WHY_NOT[r.source]} onClick={() => archive(l.path)}>
                       보관
                     </button>
+                    {!l.archivable && WHY_NOT[r.source] && <span className="note">{WHY_NOT[r.source]}</span>}
                   </div>
                 ))}
               </td>

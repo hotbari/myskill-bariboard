@@ -60,9 +60,9 @@ export default function StatusPage({ status, busy, onRefresh }: Props) {
       {status.pluginsWarning && <p className="error">플러그인 설치 목록 형식을 읽지 못해 플러그인 스킬을 표시하지 않았습니다.</p>}
       <h3>추가로 스캔할 프로젝트 폴더</h3>
       <p className="note">한 줄에 폴더 하나. 세션 기록에 나온 프로젝트는 자동으로 포함됩니다.</p>
-      <textarea rows={5} value={dirs} onChange={(e) => setDirs(e.target.value)} />
+      <textarea aria-label="추가로 스캔할 프로젝트 폴더" rows={5} value={dirs} onChange={(e) => setDirs(e.target.value)} />
       <div>
-        <button onClick={save}>저장하고 새로 고침</button>{" "}
+        <button disabled={busy} onClick={save}>저장하고 새로 고침</button>{" "}
         <button disabled={busy} onClick={onRefresh}>
           {busy ? "수집 중…" : "새로 고침"}
         </button>
