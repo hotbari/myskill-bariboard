@@ -1,0 +1,170 @@
+import { useEffect, useState } from "react";
+import { api, type Judgement, type OverlapGroup, type SkillReport, type Status, type Verdict } from "../api";
+
+const VERDICT_LABEL: Record<Verdict, string> = { keep: "유지", archive: "보관 권고", merge: "통합 권고" };
+const STATUS_LABEL: Record<Judgement["status"], string> = { pending: "대기 중", done: "완료", invalid: "형식 오류" };
+
+interface Props {
+  status: Status;
+  version: number;
+  onChanged: () => void;
+}
+
+export default function Overlaps({ status, version, onChanged }: Props) {
+  const [groups, setGroups] = useState<OverlapGroup[]>([]);
+  const [report, setReport] = useState<SkillReport | null>(null);
+  const [judgements, setJudgements] = useState<Judgement[]>([]);
+  const [consentFor, setConsentFor] = useState<string[] | null>(null);
+  const [manual, setManual] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    api.getOverlaps().then((g) => live && setGroups(g), (e) => live && setError(String(e)));
+    api.getReport(null).then((r) => live && setReport(r), (e) => live && setError(String(e)));
+    api.pollJudgements().then((j) => live && setJudgements(j), (e) => live && setError(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [version]);
+
+  const waiting = judgements.some((j) => j.status === "pending");
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => api.pollJudgements().then(setJudgements, () => {}), 2000);
+    return () => clearInterval(timer);
+  }, [waiting]);
+
+  async function request(names: string[]) {
+    setError("");
+    setManual("");
+    try {
+      const start = await api.requestJudgement(names);
+      if (!start.opened) setManual(start.command);
+      setJudgements(await api.pollJudgements());
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function ask(names: string[]) {
+    if (status.judgeInstalled) await request(names);
+    else setConsentFor(names);
+  }
+
+  async function consent() {
+    const names = consentFor;
+    setConsentFor(null);
+    if (!names) return;
+    try {
+      await api.installJudge();
+      onChanged();
+      await request(names);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function archive(path: string) {
+    setError("");
+    try {
+      await api.archiveSkill(path);
+      onChanged();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  async function cancel(requestId: string) {
+    setError("");
+    try {
+      await api.cancelJudgement(requestId);
+      setJudgements(await api.pollJudgements());
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
+  const latestFor = (members: string[]) => judgements.find((j) => j.skills.join("|") === members.join("|"));
+  const rowsOf = (name: string) => report?.rows.filter((r) => r.invokeName === name) ?? [];
+
+  return (
+    <section>
+      {error && <p className="error">{error}</p>}
+      {consentFor && (
+        <div className="panel">
+          <p>
+            판단을 받으려면 분석용 스킬 하나를 <code>{status.claudeDir}\skills\skill-dashboard-judge</code> 에 설치해야 합니다. 이 스킬은 사용자가
+            직접 실행할 때만 동작하며, 결과 파일 하나만 씁니다.
+          </p>
+          <button onClick={consent}>설치하고 계속</button> <button onClick={() => setConsentFor(null)}>취소</button>
+        </div>
+      )}
+      {manual && (
+        <div className="panel">
+          <p>
+            Claude Code를 자동으로 열지 못했습니다. Claude Code를 한 번 실행해 메시지를 보내면 이후부터 자동으로 열립니다. 지금은 아래 폴더에서
+            Claude Code를 열고 명령을 직접 입력해 주세요.
+          </p>
+          <p>
+            폴더: <code>%APPDATA%\SkillDashboard\workspace</code>
+          </p>
+          <input readOnly value={manual} onFocus={(e) => e.target.select()} />{" "}
+          <button onClick={() => navigator.clipboard.writeText(manual).catch(() => {})}>명령 복사</button>
+        </div>
+      )}
+      {groups.length === 0 && <p>설명이 겹치는 스킬 묶음이 없습니다.</p>}
+      {groups.map((g) => {
+        const j = latestFor(g.members);
+        return (
+          <article key={g.members.join("|")} className="group">
+            <header>
+              <strong>유사도 {Math.round(g.maxSimilarity * 100)}%</strong>
+              <button disabled={j?.status === "pending"} onClick={() => ask(g.members)}>
+                Claude Code로 판단 요청
+              </button>
+              {j && <span className="badge">{STATUS_LABEL[j.status]}</span>}
+              {j?.status === "pending" && <button onClick={() => cancel(j.requestId)}>요청 취소</button>}
+            </header>
+            {j?.status === "pending" && <p className="note">열린 Claude Code 창에서 Enter를 누르면 판단이 시작됩니다.</p>}
+            {j?.status === "invalid" && (
+              <p className="error">
+                결과 형식이 맞지 않습니다: <code>%APPDATA%\SkillDashboard\workspace\results\{j.requestId}.json</code>
+              </p>
+            )}
+            {j?.result && <p>{j.result.summary}</p>}
+            <div className="members">
+              {g.members.map((name) => {
+                const verdict = j?.result?.skills.find((s) => s.name === name);
+                return (
+                  <div key={name} className="member">
+                    <strong>{name}</strong>
+                    {rowsOf(name).map((r) => (
+                      <div key={r.locations[0].path}>
+                        <div className="desc">{r.description}</div>
+                        <div className="note">호출 {r.callsUser + r.callsModel}회</div>
+                        {r.locations.map((l) => (
+                          <div key={l.path} className="location">
+                            <code title={l.path}>{l.path}</code>
+                            <button disabled={!l.archivable} onClick={() => archive(l.path)}>
+                              보관
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                    {verdict && (
+                      <p>
+                        <span className="badge">{VERDICT_LABEL[verdict.verdict]}</span> {verdict.reason}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </article>
+        );
+      })}
+    </section>
+  );
+}
