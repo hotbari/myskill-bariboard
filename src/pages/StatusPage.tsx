@@ -89,9 +89,13 @@ export default function StatusPage({ status, busy, onRefresh }: Props) {
                 {status.deepLinkRegistered ? "등록됨" : "등록 안 됨 (Claude Code를 한 번 실행하면 등록됩니다)"}
               </State>
             </dd>
-            <dt>분석용 스킬</dt>
+            <dt>겹침 판단용 스킬</dt>
             <dd>
               <State ok={status.judgeInstalled}>{status.judgeInstalled ? "설치됨" : "설치 안 됨"}</State>
+            </dd>
+            <dt>의도 분석용 스킬</dt>
+            <dd>
+              <State ok={status.intentInstalled}>{status.intentInstalled ? "설치됨" : "설치 안 됨"}</State>
             </dd>
           </dl>
         </div>
