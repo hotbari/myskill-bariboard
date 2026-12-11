@@ -64,55 +64,55 @@ pub fn refresh(state: State<'_, AppState>) -> Result<Status, String> {
     text(do_refresh(&state))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_status(state: State<'_, AppState>) -> Result<Status, String> {
     text(status_of(&state))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_report(state: State<'_, AppState>, since: Option<String>) -> Result<stats::SkillReport, String> {
     let conn = state.db.lock().unwrap();
     text(stats::report(&conn, since.as_deref()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_overlaps(state: State<'_, AppState>) -> Result<Vec<overlap::OverlapGroup>, String> {
     let conn = state.db.lock().unwrap();
     text(overlap::compute(&conn))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn archive_skill(state: State<'_, AppState>, path: String) -> Result<String, String> {
     let conn = state.db.lock().unwrap();
     text(archive::archive(&conn, &state.paths, &path))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_archives(state: State<'_, AppState>) -> Result<Vec<archive::ArchiveEntry>, String> {
     let conn = state.db.lock().unwrap();
     text(archive::list(&conn))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_archive(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let mut conn = state.db.lock().unwrap();
     text(archive::restore(&conn, &state.paths, &id))?;
     text(scanner::scan(&mut conn, &state.paths)).map(|_| ())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_extra_dirs(state: State<'_, AppState>, dirs: Vec<String>) -> Result<(), String> {
     let cleaned: Vec<String> = dirs.into_iter().map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect();
     let conn = state.db.lock().unwrap();
     text(db::set_setting(&conn, "extra_dirs", &serde_json::to_string(&cleaned).map_err(|e| e.to_string())?))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn install_judge(state: State<'_, AppState>) -> Result<(), String> {
     text(bridge::install_judge_skill(&state.paths))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn request_judgement(state: State<'_, AppState>, names: Vec<String>) -> Result<JudgeStart, String> {
     if !bridge::judge_installed(&state.paths) {
         return Err("분석용 스킬이 설치되지 않았습니다".to_string());
@@ -126,14 +126,14 @@ pub fn request_judgement(state: State<'_, AppState>, names: Vec<String>) -> Resu
     Ok(JudgeStart { command: bridge::slash_command(&request_id), request_id, opened })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn poll_judgements(state: State<'_, AppState>) -> Result<Vec<bridge::Judgement>, String> {
     let conn = state.db.lock().unwrap();
     text(bridge::collect_results(&conn, &state.paths, RESULT_MIN_AGE))?;
     text(bridge::list_judgements(&conn))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cancel_judgement(state: State<'_, AppState>, request_id: String) -> Result<(), String> {
     let conn = state.db.lock().unwrap();
     text(bridge::cancel(&conn, &state.paths, &request_id))
