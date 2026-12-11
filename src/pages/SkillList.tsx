@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, day, SOURCE_LABEL, WHY_NOT, type SkillReport, type SkillRow, type Source, type Status } from "../api";
 import Pager from "../ui/Pager";
 import { IconArchive, IconArrowDown, IconArrowUp, IconEye, IconSearch, IconUpDown, IconX, Mascot } from "../ui/icons";
@@ -9,6 +9,7 @@ type SortKey = "name" | "source" | "calls" | "last";
 type SortDir = "asc" | "desc";
 
 const PAGE_SIZE = 25;
+const UNKNOWN_COLS = { "--cols": "minmax(150px, 1fr) 96px 110px" } as CSSProperties;
 const SOURCE_TABS: [Source | "all", string][] = [
   ["all", "전체"],
   ["personal", SOURCE_LABEL.personal],
@@ -52,6 +53,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: "calls", dir: "desc" });
   const [page, setPage] = useState(1);
+  const [unknownPage, setUnknownPage] = useState(1);
   const [selected, setSelected] = useState<string | null>(null);
   const [report, setReport] = useState<SkillReport | null>(null);
   const [error, setError] = useState("");
@@ -171,6 +173,10 @@ export default function SkillList({ status, version, onChanged }: Props) {
   const first = (current - 1) * PAGE_SIZE;
   const pageRows = rows.slice(first, first + PAGE_SIZE);
   const detail = rows.find((r) => rowKey(r) === selected) ?? null;
+  const unknownPages = Math.max(1, Math.ceil(report.unknown.length / PAGE_SIZE));
+  const unknownCurrent = Math.min(unknownPage, unknownPages);
+  const unknownFirst = (unknownCurrent - 1) * PAGE_SIZE;
+  const unknownShown = report.unknown.slice(unknownFirst, unknownFirst + PAGE_SIZE);
 
   return (
     <section>
@@ -343,18 +349,35 @@ export default function SkillList({ status, version, onChanged }: Props) {
         <>
           <h3 style={{ marginTop: 24 }}>목록에 없는 스킬</h3>
           <p className="note">호출 기록은 있지만 지금은 찾을 수 없는 스킬입니다.</p>
-          <div className="table-wrap">
-            <table>
-              <tbody>
-                {report.unknown.map((u) => (
-                  <tr key={u.invokeName}>
-                    <td>{u.invokeName}</td>
-                    <td className="num">{u.calls}회</td>
-                    <td className="nowrap">{day(u.lastUsed)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="dtable" style={UNKNOWN_COLS} role="table" aria-label="목록에 없는 스킬" aria-rowcount={report.unknown.length + 1}>
+            <div className="dhead" role="row">
+              <div role="columnheader">이름</div>
+              <div role="columnheader" className="num">
+                호출
+              </div>
+              <div role="columnheader">최근 사용</div>
+            </div>
+            <div role="rowgroup">
+              {unknownShown.map((u) => (
+                <div key={u.invokeName} className="drow static" role="row">
+                  <div role="cell" className="c-name">
+                    <strong>{u.invokeName}</strong>
+                  </div>
+                  <div role="cell" className="num">
+                    {u.calls}회
+                  </div>
+                  <div role="cell" className="nowrap">
+                    {day(u.lastUsed)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="table-foot">
+            <span className="note">
+              표시 {unknownFirst + 1}–{unknownFirst + unknownShown.length} / {report.unknown.length}개
+            </span>
+            <Pager page={unknownCurrent} total={unknownPages} onPage={setUnknownPage} />
           </div>
         </>
       )}

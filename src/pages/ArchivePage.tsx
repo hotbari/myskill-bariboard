@@ -1,7 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { IconUndo, Mascot } from "../ui/icons";
 import { api, day, type ArchiveEntry } from "../api";
+import Pager from "../ui/Pager";
 import { useToast } from "../ui/Toast";
+
+const PAGE_SIZE = 25;
+const COLS = { "--cols": "minmax(150px, 1fr) minmax(0, 2fr) 96px 48px" } as CSSProperties;
 
 interface Props {
   version: number;
@@ -11,6 +15,7 @@ interface Props {
 export default function ArchivePage({ version, onChanged }: Props) {
   const toast = useToast();
   const [entries, setEntries] = useState<ArchiveEntry[] | null>(null);
+  const [page, setPage] = useState(1);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -33,55 +38,66 @@ export default function ArchivePage({ version, onChanged }: Props) {
     }
   }
 
+  const count = entries?.length ?? 0;
+  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+  const current = Math.min(page, pages);
+  const first = (current - 1) * PAGE_SIZE;
+  const shown = (entries ?? []).slice(first, first + PAGE_SIZE);
+
   return (
     <section>
       <div className="page-head">
         <h2>보관함</h2>
-        {entries && <span className="note">보관한 스킬 {entries.length}개</span>}
+        {entries && <span className="note">보관한 스킬 {count}개</span>}
       </div>
       <p className="note">보관한 스킬은 Claude Code 목록에서 빠지고, 복원하면 원래 위치로 돌아갑니다. 같은 이름의 폴더가 이미 있으면 복원하지 않습니다.</p>
       {error && <p className="error">{error}</p>}
-      {entries && entries.length === 0 && (
+      {entries && count === 0 && (
         <div className="empty">
           <Mascot mood="sleepy" size={56} />
           <strong>보관한 스킬이 없습니다</strong>
           <span>스킬 목록이나 겹침 묶음에서 쓰지 않는 스킬을 보관할 수 있습니다.</span>
         </div>
       )}
-      {entries && entries.length > 0 && (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>이름</th>
-                <th>원래 위치</th>
-                <th>보관일</th>
-                <th>
-                  <span className="sr-only">복원</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((a) => (
-                <tr key={a.id}>
-                  <td>
+      {entries && count > 0 && (
+        <>
+          <div className="dtable" style={COLS} role="table" aria-label="보관함" aria-rowcount={count + 1}>
+            <div className="dhead" role="row">
+              <div role="columnheader">이름</div>
+              <div role="columnheader">원래 위치</div>
+              <div role="columnheader">보관일</div>
+              <div role="columnheader">
+                <span className="sr-only">복원</span>
+              </div>
+            </div>
+            <div role="rowgroup">
+              {shown.map((a) => (
+                <div key={a.id} className="drow static" role="row">
+                  <div role="cell" className="c-name">
                     <strong>{a.invokeName}</strong>
-                  </td>
-                  <td>
+                  </div>
+                  <div role="cell" title={a.originalPath}>
                     <code>{a.originalPath}</code>
-                  </td>
-                  <td>{day(a.archivedAt)}</td>
-                  <td>
-                    <button onClick={() => restore(a)}>
-                      <IconUndo size={14} />
-                      복원
+                  </div>
+                  <div role="cell" className="nowrap">
+                    {day(a.archivedAt)}
+                  </div>
+                  <div role="cell" className="c-actions">
+                    <button className="icon-act" aria-label={`${a.invokeName} 복원`} title="원래 위치로 복원" onClick={() => restore(a)}>
+                      <IconUndo size={18} />
                     </button>
-                  </td>
-                </tr>
+                  </div>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </div>
+          <div className="table-foot">
+            <span className="note">
+              표시 {first + 1}–{first + shown.length} / {count}개
+            </span>
+            <Pager page={current} total={pages} onPage={setPage} />
+          </div>
+        </>
       )}
     </section>
   );
