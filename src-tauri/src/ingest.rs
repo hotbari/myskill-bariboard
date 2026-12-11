@@ -163,13 +163,16 @@ pub fn ingest(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     let workspace = paths.workspace_dir();
     let tx = conn.transaction()?;
     let mut added = 0;
+    let mut failed = 0;
     for entry in WalkDir::new(&root).into_iter().filter_map(|e| e.ok()) {
         if entry.file_type().is_file() && entry.path().extension().map_or(false, |x| x == "jsonl") {
-            if let Ok(n) = ingest_file(&tx, entry.path(), &workspace) {
-                added += n;
+            match ingest_file(&tx, entry.path(), &workspace) {
+                Ok(n) => added += n,
+                Err(_) => failed += 1,
             }
         }
     }
+    db::set_setting(&tx, "ingest_failed_files", &failed.to_string())?;
     db::set_setting(&tx, "last_ingest", &db::now_iso())?;
     tx.commit()?;
     Ok(added)
@@ -304,6 +307,27 @@ mod tests {
         assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 0);
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM seen_projects WHERE path LIKE '%WORKSPACE%'", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failing_file_is_counted_not_fatal() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { claude_dir: tmp.path().join(".claude"), data_dir: tmp.path().join("data") };
+        let proj = paths.claude_dir.join("projects").join("C--proj");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("good.jsonl"), format!("{}\n", model_call("t1", "a", "2026-11-01T00:00:00.000Z", "C:\\proj"))).unwrap();
+        let locked_path = proj.join("locked.jsonl");
+        fs::write(&locked_path, "x\n").unwrap();
+        let locked = OpenOptions::new().read(true).share_mode(0).open(&locked_path).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        assert_eq!(ingest(&mut conn, &paths).unwrap(), 1);
+        assert_eq!(rows(&conn).len(), 1);
+        assert_eq!(db::get_setting(&conn, "ingest_failed_files").unwrap().as_deref(), Some("1"));
+        drop(locked);
+        ingest(&mut conn, &paths).unwrap();
+        assert_eq!(db::get_setting(&conn, "ingest_failed_files").unwrap().as_deref(), Some("0"));
     }
 
     #[test]
