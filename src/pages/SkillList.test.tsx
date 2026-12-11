@@ -46,7 +46,7 @@ test("shows rows, the record start date and unknown skills", async () => {
 test("zero-call filter hides used skills", async () => {
   render(<SkillList status={status} version={0} onChanged={() => {}} />);
   await screen.findByText("deep");
-  fireEvent.click(screen.getByLabelText("호출 0회만"));
+  fireEvent.click(screen.getByLabelText("선택한 기간 호출 0회만"));
   expect(screen.queryByText("deep")).toBeNull();
   expect(screen.getByText("idle")).toBeTruthy();
 });

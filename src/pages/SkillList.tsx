@@ -74,7 +74,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
           </select>
         </label>
         <label>
-          <input type="checkbox" aria-label="호출 0회만" checked={zeroOnly} onChange={(e) => setZeroOnly(e.target.checked)} /> 호출 0회만
+          <input type="checkbox" aria-label="선택한 기간 호출 0회만" checked={zeroOnly} onChange={(e) => setZeroOnly(e.target.checked)} /> 선택한 기간 호출 0회만
         </label>
         <span className="note">{status.firstRecord ? `${day(status.firstRecord)} 이후 기록 기준` : "기록 시작일 없음"} · 스킬 {rows.length}개</span>
       </div>
