@@ -1,0 +1,322 @@
+use crate::db;
+use crate::paths::{Paths, JUDGE_SKILL};
+use anyhow::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::Value;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::path::Path;
+use walkdir::WalkDir;
+
+#[derive(Deserialize)]
+struct Head {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    timestamp: Option<String>,
+    cwd: Option<String>,
+    #[serde(rename = "sessionId")]
+    session_id: Option<String>,
+    uuid: Option<String>,
+    #[serde(rename = "isMeta")]
+    is_meta: Option<bool>,
+}
+
+#[derive(Default)]
+struct FileCtx {
+    added: usize,
+    errors: i64,
+    min_ts: Option<String>,
+}
+
+fn same_dir(a: &str, b: &Path) -> bool {
+    let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    norm(a) == norm(&b.to_string_lossy())
+}
+
+/// 본문이 명령 태그로 시작할 때만 명령 이름을 돌려준다. 본문 중간에 인용된 태그는 무시한다.
+fn command_name(content: &str) -> Option<String> {
+    let t = content.trim_start();
+    if !(t.starts_with("<command-name>") || t.starts_with("<command-message>")) {
+        return None;
+    }
+    let start = t.find("<command-name>")? + "<command-name>".len();
+    let end = start + t[start..].find("</command-name>")?;
+    let name = t[start..end].trim().trim_start_matches('/').to_string();
+    if name.is_empty() { None } else { Some(name) }
+}
+
+fn insert(conn: &Connection, name: &str, ts: &str, session: &str, cwd: &str, actor: &str, source_id: &str) -> Result<usize> {
+    if name == JUDGE_SKILL || ts.is_empty() {
+        return Ok(0);
+    }
+    Ok(conn.execute(
+        "INSERT OR IGNORE INTO invocations(invoke_name,ts,session_id,cwd,actor,source_id) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![name, ts, session, cwd, actor, source_id],
+    )?)
+}
+
+fn process_line(conn: &Connection, line: &[u8], workspace: &Path, ctx: &mut FileCtx) -> Result<()> {
+    let Ok(text) = std::str::from_utf8(line) else {
+        ctx.errors += 1;
+        return Ok(());
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(());
+    }
+    let Ok(head) = serde_json::from_str::<Head>(text) else {
+        ctx.errors += 1;
+        return Ok(());
+    };
+    if let Some(ts) = &head.timestamp {
+        if ctx.min_ts.as_ref().map_or(true, |m| ts < m) {
+            ctx.min_ts = Some(ts.clone());
+        }
+    }
+    let cwd = head.cwd.as_deref().unwrap_or("");
+    if !cwd.is_empty() {
+        if same_dir(cwd, workspace) {
+            return Ok(());
+        }
+        conn.execute("INSERT OR IGNORE INTO seen_projects(path) VALUES(?1)", [cwd])?;
+    }
+    let kind = head.kind.as_deref().unwrap_or("");
+    let ts = head.timestamp.as_deref().unwrap_or("");
+    let session = head.session_id.as_deref().unwrap_or("");
+
+    if kind == "assistant" && text.contains("\"Skill\"") {
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            ctx.errors += 1;
+            return Ok(());
+        };
+        for item in v["message"]["content"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+            if item["type"] == "tool_use" && item["name"] == "Skill" {
+                if let (Some(id), Some(skill)) = (item["id"].as_str(), item["input"]["skill"].as_str()) {
+                    ctx.added += insert(conn, skill, ts, session, cwd, "model", id)?;
+                }
+            }
+        }
+    } else if kind == "user" && head.is_meta != Some(true) && text.contains("<command-name>") {
+        let Ok(v) = serde_json::from_str::<Value>(text) else {
+            ctx.errors += 1;
+            return Ok(());
+        };
+        let body = match &v["message"]["content"] {
+            Value::String(s) => Some(s.clone()),
+            Value::Array(items) => items.iter().find_map(|i| if i["type"] == "text" { i["text"].as_str().map(String::from) } else { None }),
+            _ => None,
+        };
+        if let (Some(body), Some(uuid)) = (body, head.uuid.as_deref()) {
+            if let Some(name) = command_name(&body) {
+                ctx.added += insert(conn, &name, ts, session, cwd, "user", uuid)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn ingest_file(conn: &Connection, file: &Path, workspace: &Path) -> Result<usize> {
+    let key = file.to_string_lossy().to_string();
+    let size = std::fs::metadata(file)?.len() as i64;
+    let prev: Option<(i64, i64)> = conn
+        .query_row("SELECT read_offset, parse_errors FROM ingest_files WHERE path=?1", [&key], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let (mut pos, mut errors) = match prev {
+        Some((offset, errs)) if offset <= size => (offset, errs),
+        _ => (0, 0),
+    };
+    if pos == size {
+        return Ok(0);
+    }
+    let mut f = File::open(file)?;
+    f.seek(SeekFrom::Start(pos as u64))?;
+    let mut reader = BufReader::new(f);
+    let mut ctx = FileCtx::default();
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        buf.clear();
+        let n = reader.read_until(b'\n', &mut buf)?;
+        if n == 0 || buf.last() != Some(&b'\n') {
+            break;
+        }
+        process_line(conn, &buf, workspace, &mut ctx)?;
+        pos += n as i64;
+    }
+    errors += ctx.errors;
+    conn.execute(
+        "INSERT INTO ingest_files(path,read_offset,size,parse_errors) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(path) DO UPDATE SET read_offset=excluded.read_offset, size=excluded.size, parse_errors=excluded.parse_errors",
+        params![key, pos, size, errors],
+    )?;
+    if let Some(ts) = ctx.min_ts {
+        let current = db::get_setting(conn, "first_record")?;
+        if current.as_ref().map_or(true, |c| &ts < c) {
+            db::set_setting(conn, "first_record", &ts)?;
+        }
+    }
+    Ok(ctx.added)
+}
+
+pub fn ingest(conn: &mut Connection, paths: &Paths) -> Result<usize> {
+    let root = paths.claude_dir.join("projects");
+    let workspace = paths.workspace_dir();
+    let tx = conn.transaction()?;
+    let mut added = 0;
+    for entry in WalkDir::new(&root).into_iter().filter_map(|e| e.ok()) {
+        if entry.file_type().is_file() && entry.path().extension().map_or(false, |x| x == "jsonl") {
+            if let Ok(n) = ingest_file(&tx, entry.path(), &workspace) {
+                added += n;
+            }
+        }
+    }
+    db::set_setting(&tx, "last_ingest", &db::now_iso())?;
+    tx.commit()?;
+    Ok(added)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+    use serde_json::json;
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::path::PathBuf;
+
+    fn model_call(id: &str, skill: &str, ts: &str, cwd: &str) -> String {
+        json!({"type":"assistant","timestamp":ts,"sessionId":"s1","cwd":cwd,"uuid":format!("u-{id}"),
+               "message":{"content":[{"type":"text","text":"hi"},{"type":"tool_use","id":id,"name":"Skill","input":{"skill":skill}}]}})
+        .to_string()
+    }
+
+    fn user_call(uuid: &str, command: &str, ts: &str) -> String {
+        json!({"type":"user","timestamp":ts,"sessionId":"s1","cwd":"C:\\proj","uuid":uuid,
+               "message":{"content":format!("<command-message>x</command-message>\n<command-name>{command}</command-name>")}})
+        .to_string()
+    }
+
+    fn setup() -> (tempfile::TempDir, PathBuf, PathBuf, rusqlite::Connection) {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("session.jsonl");
+        let workspace = tmp.path().join("data").join("workspace");
+        (tmp, file, workspace, db::open_in_memory().unwrap())
+    }
+
+    fn append(file: &PathBuf, text: &str) {
+        let mut f = OpenOptions::new().create(true).append(true).open(file).unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+    }
+
+    fn rows(conn: &rusqlite::Connection) -> Vec<(String, String)> {
+        let mut st = conn.prepare("SELECT invoke_name, actor FROM invocations ORDER BY id").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    #[test]
+    fn extracts_model_and_user_calls() {
+        let (_t, file, ws, conn) = setup();
+        append(&file, &format!("{}\n{}\n", model_call("t1", "superpowers:brainstorming", "2026-11-01T00:00:00.000Z", "C:\\proj"), user_call("u1", "/deep", "2026-11-02T00:00:00.000Z")));
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 2);
+        assert_eq!(rows(&conn), vec![("superpowers:brainstorming".into(), "model".into()), ("deep".into(), "user".into())]);
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM seen_projects WHERE path='C:\\proj'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(db::get_setting(&conn, "first_record").unwrap().as_deref(), Some("2026-11-01T00:00:00.000Z"));
+    }
+
+    #[test]
+    fn second_run_adds_nothing_and_append_adds_only_new() {
+        let (_t, file, ws, conn) = setup();
+        append(&file, &format!("{}\n", model_call("t1", "a", "2026-11-01T00:00:00.000Z", "C:\\proj")));
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 1);
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 0);
+        append(&file, &format!("{}\n", model_call("t2", "b", "2026-11-03T00:00:00.000Z", "C:\\proj")));
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 1);
+        assert_eq!(rows(&conn).len(), 2);
+    }
+
+    #[test]
+    fn incomplete_last_line_is_read_on_next_run() {
+        let (_t, file, ws, conn) = setup();
+        let line = model_call("t1", "a", "2026-11-01T00:00:00.000Z", "C:\\proj");
+        let (head, tail) = line.split_at(line.len() / 2);
+        append(&file, head);
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 0);
+        append(&file, &format!("{tail}\n"));
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 1);
+        let errors: i64 = conn.query_row("SELECT parse_errors FROM ingest_files", [], |r| r.get(0)).unwrap();
+        assert_eq!(errors, 0);
+    }
+
+    #[test]
+    fn broken_lines_and_unknown_types_are_skipped_and_counted() {
+        let (_t, file, ws, conn) = setup();
+        append(&file, "{not json}\n");
+        append(&file, "{\"type\":\"future-record\",\"shape\":[1,2,3]}\n");
+        append(&file, "\n");
+        append(&file, &format!("{}\n", model_call("t1", "a", "2026-11-01T00:00:00.000Z", "C:\\proj")));
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 1);
+        let errors: i64 = conn.query_row("SELECT parse_errors FROM ingest_files", [], |r| r.get(0)).unwrap();
+        assert_eq!(errors, 1);
+    }
+
+    #[test]
+    fn shrunk_file_is_reread_without_duplicates() {
+        let (_t, file, ws, conn) = setup();
+        append(&file, &format!("{}\n{}\n", model_call("t1", "a", "2026-11-01T00:00:00.000Z", "C:\\proj"), model_call("t2", "b", "2026-11-02T00:00:00.000Z", "C:\\proj")));
+        ingest_file(&conn, &file, &ws).unwrap();
+        fs::write(&file, format!("{}\n", model_call("t3", "c", "2026-11-03T00:00:00.000Z", "C:\\proj"))).unwrap();
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 1);
+        assert_eq!(rows(&conn).len(), 3);
+    }
+
+    #[test]
+    fn same_tool_use_in_two_files_counts_once() {
+        let (tmp, file, ws, conn) = setup();
+        let line = format!("{}\n", model_call("t1", "a", "2026-11-01T00:00:00.000Z", "C:\\proj"));
+        append(&file, &line);
+        let copy = tmp.path().join("resumed.jsonl");
+        append(&copy, &line);
+        ingest_file(&conn, &file, &ws).unwrap();
+        assert_eq!(ingest_file(&conn, &copy, &ws).unwrap(), 0);
+    }
+
+    #[test]
+    fn quoted_command_tag_is_not_counted() {
+        let (_t, file, ws, conn) = setup();
+        let meta = json!({"type":"user","isMeta":true,"timestamp":"2026-11-01T00:00:00.000Z","sessionId":"s1","cwd":"C:\\proj","uuid":"m1",
+                          "message":{"content":"<command-name>/fake</command-name> injected skill body"}}).to_string();
+        let quoted = json!({"type":"user","timestamp":"2026-11-01T00:00:01.000Z","sessionId":"s1","cwd":"C:\\proj","uuid":"q1",
+                            "message":{"content":"문서에 `<command-name>/model</command-name>` 태그가 나온다고 설명해줘"}}).to_string();
+        let array = json!({"type":"user","timestamp":"2026-11-01T00:00:02.000Z","sessionId":"s1","cwd":"C:\\proj","uuid":"a1",
+                           "message":{"content":[{"type":"text","text":"<command-name>/work</command-name>"}]}}).to_string();
+        append(&file, &format!("{meta}\n{quoted}\n{array}\n"));
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 1);
+        assert_eq!(rows(&conn), vec![("work".into(), "user".into())]);
+    }
+
+    #[test]
+    fn workspace_sessions_and_judge_skill_are_excluded() {
+        let (_t, file, ws, conn) = setup();
+        let ws_text = ws.to_string_lossy().to_uppercase().replace('\\', "/");
+        append(&file, &format!("{}\n", model_call("t1", "a", "2026-11-01T00:00:00.000Z", &ws_text)));
+        append(&file, &format!("{}\n", user_call("u1", "/skill-dashboard-judge", "2026-11-01T00:00:01.000Z")));
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 0);
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM seen_projects WHERE path LIKE '%WORKSPACE%'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+    }
+
+    #[test]
+    fn ingest_walks_projects_folder_including_subagents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { claude_dir: tmp.path().join(".claude"), data_dir: tmp.path().join("data") };
+        let proj = paths.claude_dir.join("projects").join("C--proj");
+        fs::create_dir_all(proj.join("s1").join("subagents")).unwrap();
+        fs::write(proj.join("s1.jsonl"), format!("{}\n", model_call("t1", "a", "2026-11-01T00:00:00.000Z", "C:\\proj"))).unwrap();
+        fs::write(proj.join("s1").join("subagents").join("agent-x.jsonl"), format!("{}\n", model_call("t2", "b", "2026-11-02T00:00:00.000Z", "C:\\proj"))).unwrap();
+        fs::write(proj.join("notes.txt"), "ignored").unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        assert_eq!(ingest(&mut conn, &paths).unwrap(), 2);
+        assert!(db::get_setting(&conn, "last_ingest").unwrap().is_some());
+    }
+}
