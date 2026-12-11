@@ -40,6 +40,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** 온점 뒤에 공백이 오는 곳에서만 문장을 나눈다(경로나 파일 이름 속 점은 나누지 않는다). */
+export function splitSentences(message: string): string[] {
+  return message.split(/(?<=\.)\s+/).filter(Boolean);
+}
+
 function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) {
   // 동작 버튼이 있거나 오류인 알림은 사용자가 닫을 때까지 남긴다(제때 못 읽거나 실행 취소를 놓치지 않도록).
   const sticky = item.kind === "error" || !!item.action;
@@ -53,7 +58,13 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
   return (
     <div className={`toast toast-${item.kind}`} role={item.kind === "error" ? "alert" : undefined}>
       <Icon size={18} />
-      <span className="toast-msg">{item.message}</span>
+      <span className="toast-msg">
+        {splitSentences(item.message).map((line, i) => (
+          <span key={i} className="toast-line">
+            {line}
+          </span>
+        ))}
+      </span>
       {item.action && (
         <button
           className="btn btn-link"

@@ -1113,3 +1113,7 @@ input[type="checkbox"] {
 .drow.static {
   cursor: default;
 }
+
+.toast-line {
+  display: block;
+}
