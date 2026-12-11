@@ -75,16 +75,16 @@ pub fn install_judge_skill(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-fn days_ago(days: i64) -> String {
+pub(crate) fn days_ago(days: i64) -> String {
     (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
 /// 요청 ID는 소문자 하이픈 형식 UUID(36자)만 허용한다. 파일 이름에 그대로 쓰이므로 경로가 섞이면 안 된다.
-fn is_request_id(id: &str) -> bool {
+pub(crate) fn is_request_id(id: &str) -> bool {
     id.len() == 36 && uuid::Uuid::parse_str(id).map(|u| u.hyphenated().to_string() == id).unwrap_or(false)
 }
 
-const MAX_RESULT_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_RESULT_BYTES: u64 = 1024 * 1024;
 
 pub fn create_request(conn: &Connection, paths: &Paths, names: &[String]) -> Result<String> {
     let mut unique: Vec<String> = Vec::new();
@@ -139,8 +139,12 @@ pub fn create_request(conn: &Connection, paths: &Paths, names: &[String]) -> Res
     Ok(id)
 }
 
+pub fn slash_command_for(skill: &str, request_id: &str) -> String {
+    format!("/{skill} {request_id}")
+}
+
 pub fn slash_command(request_id: &str) -> String {
-    format!("/{JUDGE_SKILL} {request_id}")
+    slash_command_for(JUDGE_SKILL, request_id)
 }
 
 fn percent_encode(text: &str) -> String {
@@ -155,12 +159,16 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-pub fn deep_link_url(request_id: &str, workspace: &Path) -> String {
+pub fn deep_link_url_for(skill: &str, request_id: &str, workspace: &Path) -> String {
     format!(
         "claude-cli://open?q={}&cwd={}",
-        percent_encode(&slash_command(request_id)),
+        percent_encode(&slash_command_for(skill, request_id)),
         percent_encode(&workspace.to_string_lossy())
     )
+}
+
+pub fn deep_link_url(request_id: &str, workspace: &Path) -> String {
+    deep_link_url_for(JUDGE_SKILL, request_id, workspace)
 }
 
 pub fn deep_link_registered() -> bool {
@@ -222,9 +230,29 @@ pub fn validate(text: &str, request_id: &str, requested: &[String]) -> std::resu
     Ok(value)
 }
 
-/// 대기 중인 요청의 결과 파일을 확인한다. 마지막 수정 후 `min_age`가 지나지 않은 파일은 아직 쓰는 중으로 보고 건너뛴다.
+/// 결과 파일을 읽을 수 있는 상태가 되면 내용을 돌려준다. 마지막 수정 후 `min_age`가 지나지 않았거나 읽는 사이 바뀌었으면 None,
+/// 너무 크면 읽지 않고 Err.
+pub(crate) fn stable_result(file: &Path, min_age: Duration) -> Option<std::result::Result<Vec<u8>, String>> {
+    let meta = fs::metadata(file).ok()?;
+    let modified = meta.modified().ok();
+    let age_of = |m: Option<std::time::SystemTime>| m.and_then(|m| m.elapsed().ok()).unwrap_or(Duration::MAX);
+    if age_of(modified) < min_age {
+        return None;
+    }
+    if meta.len() > MAX_RESULT_BYTES {
+        return Some(Err("결과 파일이 너무 큽니다".to_string()));
+    }
+    let bytes = fs::read(file).ok()?;
+    let again = fs::metadata(file).and_then(|m| m.modified()).ok();
+    if again != modified || age_of(again) < min_age {
+        return None;
+    }
+    Some(Ok(bytes))
+}
+
+/// 대기 중인 겹침 판단의 결과 파일을 확인한다. 마지막 수정 후 `min_age`가 지나지 않은 파일은 아직 쓰는 중으로 보고 건너뛴다.
 pub fn collect_results(conn: &Connection, paths: &Paths, min_age: Duration) -> Result<usize> {
-    let mut st = conn.prepare("SELECT request_id, skills_json FROM judgements WHERE status='pending'")?;
+    let mut st = conn.prepare("SELECT request_id, skills_json FROM judgements WHERE status='pending' AND kind='overlap'")?;
     let pending: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
     let mut changed = 0;
     for (id, skills_json) in pending {
@@ -232,22 +260,11 @@ pub fn collect_results(conn: &Connection, paths: &Paths, min_age: Duration) -> R
             continue;
         }
         let file = paths.results_dir().join(format!("{id}.json"));
-        let Ok(meta) = fs::metadata(&file) else { continue };
-        let modified = meta.modified().ok();
-        let age_of = |m: Option<std::time::SystemTime>| m.and_then(|m| m.elapsed().ok()).unwrap_or(Duration::MAX);
-        if age_of(modified) < min_age {
-            continue;
-        }
+        let Some(read) = stable_result(&file, min_age) else { continue };
         let requested: Vec<String> = serde_json::from_str(&skills_json).unwrap_or_default();
-        let outcome = if meta.len() > MAX_RESULT_BYTES {
-            Err("결과 파일이 너무 큽니다".to_string())
-        } else {
-            let Ok(bytes) = fs::read(&file) else { continue };
-            let again = fs::metadata(&file).and_then(|m| m.modified()).ok();
-            if again != modified || age_of(again) < min_age {
-                continue;
-            }
-            validate(&String::from_utf8_lossy(&bytes), &id, &requested)
+        let outcome = match read {
+            Err(e) => Err(e),
+            Ok(bytes) => validate(&String::from_utf8_lossy(&bytes), &id, &requested),
         };
         match outcome {
             Ok(value) => conn.execute(
@@ -266,7 +283,7 @@ pub fn collect_results(conn: &Connection, paths: &Paths, min_age: Duration) -> R
 
 pub fn list_judgements(conn: &Connection) -> Result<Vec<Judgement>> {
     let mut st = conn.prepare(
-        "SELECT request_id, skills_json, status, result_json, requested_at, completed_at FROM judgements ORDER BY requested_at DESC, rowid DESC",
+        "SELECT request_id, skills_json, status, result_json, requested_at, completed_at FROM judgements WHERE kind='overlap' ORDER BY requested_at DESC, rowid DESC",
     )?;
     let rows = st
         .query_map([], |r| {
@@ -518,6 +535,43 @@ mod tests {
         conn.execute_batch("CREATE TRIGGER no_insert BEFORE INSERT ON judgements BEGIN SELECT RAISE(ABORT, 'no'); END;").unwrap();
         assert!(create_request(&conn, &paths, &names()).is_err());
         assert_eq!(fs::read_dir(paths.requests_dir()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn deep_link_names_the_chosen_skill() {
+        let url = deep_link_url_for(crate::paths::INTENT_SKILL, "r1", Path::new("C:\\w"));
+        assert!(url.starts_with("claude-cli://open?q=%2Fskill-dashboard-intent%20r1&cwd="), "{url}");
+        assert!(deep_link_is_safe(&url));
+        assert_eq!(slash_command_for(crate::paths::INTENT_SKILL, "r1"), "/skill-dashboard-intent r1");
+        assert_eq!(slash_command("r1"), "/skill-dashboard-judge r1");
+    }
+
+    #[test]
+    fn overlap_collection_and_listing_ignore_intent_rows() {
+        let (_t, paths, conn) = setup();
+        let id = "0e9f5a0e-0000-4000-8000-000000000001";
+        conn.execute(
+            "INSERT INTO judgements(request_id,skills_json,status,requested_at,kind) VALUES(?1,'[\"a\"]','pending','2026-12-11T00:00:00.000Z','intent')",
+            [id],
+        )
+        .unwrap();
+        fs::write(paths.results_dir().join(format!("{id}.json")), "{}").unwrap();
+        assert_eq!(collect_results(&conn, &paths, Duration::from_secs(0)).unwrap(), 0);
+        assert!(list_judgements(&conn).unwrap().is_empty());
+        let status: String = conn.query_row("SELECT status FROM judgements", [], |r| r.get(0)).unwrap();
+        assert_eq!(status, "pending");
+    }
+
+    #[test]
+    fn stable_result_waits_for_a_quiet_file_and_refuses_a_huge_one() {
+        let (_t, paths, _c) = setup();
+        let file = paths.results_dir().join("x.json");
+        assert!(stable_result(&file, Duration::from_secs(0)).is_none(), "missing file");
+        fs::write(&file, "{}").unwrap();
+        assert!(stable_result(&file, Duration::from_secs(3600)).is_none(), "still being written");
+        assert_eq!(stable_result(&file, Duration::from_secs(0)).unwrap().unwrap(), b"{}".to_vec());
+        fs::write(&file, vec![b'a'; (MAX_RESULT_BYTES + 1) as usize]).unwrap();
+        assert!(stable_result(&file, Duration::from_secs(0)).unwrap().is_err());
     }
 
     #[test]
