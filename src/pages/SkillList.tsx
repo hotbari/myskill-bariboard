@@ -79,7 +79,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
     try {
       const id = await api.archiveSkill(path);
       onChanged();
-      toast.show(`${row.invokeName}을(를) 보관했습니다.`, {
+      toast.show(`${row.invokeName} 보관 완료. 보관함에서 복원할 수 있습니다.`, {
         action: {
           label: "실행 취소",
           run: async () => {
@@ -196,22 +196,18 @@ export default function SkillList({ status, version, onChanged }: Props) {
                 {rows.map((r) => {
                   const key = rowKey(r);
                   return (
-                    <tr
-                      key={key}
-                      className="clickable"
-                      tabIndex={0}
-                      aria-selected={selected === key}
-                      onClick={() => setSelected(selected === key ? null : key)}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget) return;
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setSelected(selected === key ? null : key);
-                        }
-                      }}
-                    >
+                    <tr key={key} className="clickable" data-selected={selected === key} onClick={() => setSelected(selected === key ? null : key)}>
                       <td>
-                        <strong>{r.invokeName}</strong>
+                        <button
+                          className="row-link"
+                          aria-pressed={selected === key}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelected(selected === key ? null : key);
+                          }}
+                        >
+                          {r.invokeName}
+                        </button>
                         {!r.hasFrontmatter && <span className="badge badge-warn">머리말 없음</span>}
                         <div className="desc clamp">{r.description}</div>
                       </td>

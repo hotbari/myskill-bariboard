@@ -26,7 +26,7 @@ export default function ArchivePage({ version, onChanged }: Props) {
     try {
       await api.restoreArchive(entry.id);
       onChanged();
-      toast.show(`${entry.invokeName}을(를) 원래 위치로 복원했습니다.`);
+      toast.show(`${entry.invokeName} 복원 완료. 원래 위치로 돌아갔습니다.`);
     } catch (e) {
       toast.show(`복원하지 못했습니다: ${String(e)}`, { kind: "error" });
       setError(String(e));

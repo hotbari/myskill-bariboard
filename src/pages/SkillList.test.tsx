@@ -4,12 +4,14 @@ import type { SkillReport, Status } from "../api";
 
 const getReport = vi.fn();
 const archiveSkill = vi.fn();
+const restoreArchive = vi.fn();
 vi.mock("../api", async (original) => {
   const actual = await original<typeof import("../api")>();
-  return { ...actual, api: { ...actual.api, getReport: (s: string | null) => getReport(s), archiveSkill: (p: string) => archiveSkill(p) } };
+  return { ...actual, api: { ...actual.api, getReport: (s: string | null) => getReport(s), archiveSkill: (p: string) => archiveSkill(p), restoreArchive: (id: string) => restoreArchive(id) } };
 });
 
 import SkillList from "./SkillList";
+import { ToastProvider } from "../ui/Toast";
 
 const status: Status = {
   claudeDirFound: true, claudeDir: "C:\\c", lastIngest: "2026-12-11T00:00:00.000Z", firstRecord: "2026-10-01T08:24:00.000Z",
@@ -31,6 +33,7 @@ const report: SkillReport = {
 beforeEach(() => {
   getReport.mockReset().mockResolvedValue(report);
   archiveSkill.mockReset().mockResolvedValue("id-1");
+  restoreArchive.mockReset().mockResolvedValue(undefined);
 });
 afterEach(cleanup);
 
@@ -87,4 +90,51 @@ test("archive failure shows the error text", async () => {
   await screen.findByText("deep");
   fireEvent.click(screen.getAllByRole("button", { name: "보관" })[0]);
   expect(await screen.findByText(/옮기지 못했습니다/)).toBeTruthy();
+});
+
+const names = () => screen.getAllByRole("button", { pressed: false }).map((b) => b.textContent).filter((t) => ["deep", "idle", "superpowers:brainstorming"].includes(t ?? ""));
+
+test("search filters by name or description", async () => {
+  render(<SkillList status={status} version={0} onChanged={() => {}} />);
+  await screen.findByText("deep");
+  fireEvent.change(screen.getByLabelText("이름·설명 검색"), { target: { value: "안 쓰는" } });
+  expect(screen.queryByText("deep")).toBeNull();
+  expect(screen.getByText("idle")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("이름·설명 검색"), { target: { value: "zzz" } });
+  expect(screen.getByText("조건에 맞는 스킬이 없습니다")).toBeTruthy();
+});
+
+test("sorts by call count first and flips the order from the column header", async () => {
+  render(<SkillList status={status} version={0} onChanged={() => {}} />);
+  await screen.findByText("deep");
+  expect(names()[0]).toBe("deep");
+  fireEvent.click(screen.getByRole("button", { name: "이름" }));
+  expect(names()).toEqual(["deep", "idle", "superpowers:brainstorming"]);
+  fireEvent.click(screen.getByRole("button", { name: "이름" }));
+  expect(names()).toEqual(["superpowers:brainstorming", "idle", "deep"]);
+});
+
+test("selecting a skill opens its detail panel with the full description", async () => {
+  render(<SkillList status={status} version={0} onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "deep" }));
+  const panel = screen.getByLabelText("deep 상세");
+  expect(panel.textContent).toContain("총 4회 (사용자 3회, Claude 1회)");
+  fireEvent.click(screen.getByRole("button", { name: "상세 닫기" }));
+  expect(screen.queryByLabelText("deep 상세")).toBeNull();
+});
+
+test("archiving shows a toast whose undo restores the skill", async () => {
+  const onChanged = vi.fn();
+  render(
+    <ToastProvider>
+      <SkillList status={status} version={0} onChanged={onChanged} />
+    </ToastProvider>,
+  );
+  await screen.findByText("deep");
+  fireEvent.click(screen.getAllByRole("button", { name: "보관" })[0]);
+  const undo = await screen.findByRole("button", { name: "실행 취소" });
+  expect(archiveSkill).toHaveBeenCalled();
+  fireEvent.click(undo);
+  await vi.waitFor(() => expect(restoreArchive).toHaveBeenCalledWith("id-1"));
+  expect(onChanged).toHaveBeenCalledTimes(2);
 });

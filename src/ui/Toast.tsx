@@ -31,7 +31,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={{ show }}>
       {children}
-      <div className="toasts" role="region" aria-label="알림">
+      <div className="toasts" role="region" aria-label="알림" aria-live="polite">
         {items.map((t) => (
           <ToastView key={t.id} item={t} onClose={() => dismiss(t.id)} />
         ))}
@@ -41,14 +41,17 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) {
+  // 동작 버튼이 있거나 오류인 알림은 사용자가 닫을 때까지 남긴다(제때 못 읽거나 실행 취소를 놓치지 않도록).
+  const sticky = item.kind === "error" || !!item.action;
   useEffect(() => {
+    if (sticky) return;
     const timer = setTimeout(onClose, LIFETIME_MS);
     return () => clearTimeout(timer);
-  }, [onClose]);
+  }, [onClose, sticky]);
 
   const Icon = item.kind === "error" ? CircleAlert : CircleCheck;
   return (
-    <div className={`toast toast-${item.kind}`} role={item.kind === "error" ? "alert" : "status"}>
+    <div className={`toast toast-${item.kind}`} role={item.kind === "error" ? "alert" : undefined}>
       <Icon size={18} aria-hidden="true" />
       <span className="toast-msg">{item.message}</span>
       {item.action && (

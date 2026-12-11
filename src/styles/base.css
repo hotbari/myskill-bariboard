@@ -141,12 +141,14 @@ section button,
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
+  flex-shrink: 0;
   min-height: 32px;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
@@ -302,7 +304,7 @@ tbody tr.clickable {
 tbody tr.clickable:hover {
   background: var(--surface-2);
 }
-tbody tr[aria-selected="true"] {
+tbody tr[data-selected="true"] {
   background: var(--accent-soft);
 }
 
@@ -642,4 +644,17 @@ tbody tr[aria-selected="true"] {
 .steps li.done .dot {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.row-link {
+  all: unset;
+  font-weight: 600;
+  cursor: pointer;
+}
+.row-link:hover {
+  text-decoration: underline;
+}
+.row-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

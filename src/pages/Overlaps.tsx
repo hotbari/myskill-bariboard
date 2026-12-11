@@ -111,7 +111,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
     try {
       const id = await api.archiveSkill(path);
       onChanged();
-      toast.show(`${name}을(를) 보관했습니다.`, {
+      toast.show(`${name} 보관 완료. 보관함에서 복원할 수 있습니다.`, {
         action: {
           label: "실행 취소",
           run: async () => {
