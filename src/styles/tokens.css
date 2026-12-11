@@ -1,4 +1,6 @@
-/* 값은 docs/design/design-system.md 와 같아야 한다. */
+/* 값은 docs/design/design-system.md 와 같아야 한다.
+   테마는 <html data-theme="light|dark"> 하나로만 바뀐다. 시스템 설정을 따르는 일은
+   public/theme-init.js(첫 화면 전)와 src/ui/theme.ts(실행 중)가 data-theme 값을 정해 준다. */
 :root {
   color-scheme: light;
   --bg: #f8fafc;
@@ -57,27 +59,4 @@
   --info: #60a5fa;
   --info-soft: #172554;
   --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #0f172a;
-    --surface: #1b2336;
-    --surface-2: #272f42;
-    --border: #475569;
-    --border-control: #7c8ba1;
-    --text: #f8fafc;
-    --text-muted: #94a3b8;
-    --accent: #22c55e;
-    --on-accent: #0f172a;
-    --accent-soft: #14391f;
-    --danger: #f87171;
-    --danger-soft: #451a1a;
-    --warn: #fbbf24;
-    --warn-soft: #3b2a07;
-    --info: #60a5fa;
-    --info-soft: #172554;
-    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
-  }
 }

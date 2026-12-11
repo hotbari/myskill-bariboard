@@ -211,7 +211,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
                         {!r.hasFrontmatter && <span className="badge badge-warn">머리말 없음</span>}
                         <div className="desc clamp">{r.description}</div>
                       </td>
-                      <td>{SOURCE_LABEL[r.source]}</td>
+                      <td className="nowrap">{SOURCE_LABEL[r.source]}</td>
                       <td className="num">
                         <div>{total(r)}</div>
                         <div className="bar" aria-hidden="true">
@@ -221,7 +221,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
                       <td className="num">
                         {r.callsUser} / {r.callsModel}
                       </td>
-                      <td>{day(r.lastUsed)}</td>
+                      <td className="nowrap">{day(r.lastUsed)}</td>
                       <td onClick={(e) => e.stopPropagation()}>
                         {r.locations.map((l) => (
                           <div key={l.path} className="location">
@@ -278,7 +278,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
                   <tr key={u.invokeName}>
                     <td>{u.invokeName}</td>
                     <td className="num">{u.calls}회</td>
-                    <td>{day(u.lastUsed)}</td>
+                    <td className="nowrap">{day(u.lastUsed)}</td>
                   </tr>
                 ))}
               </tbody>
