@@ -157,11 +157,45 @@ describe("states", () => {
   });
 
   test("another skill's analysis is not shown", async () => {
-    pollIntentAnalyses.mockResolvedValue([analysis({ skill: "other", status: "done", result })]);
+    pollIntentAnalyses.mockResolvedValue([
+      analysis({ requestId: "r2", skill: "other", status: "done", result }),
+      analysis({ requestId: "r1", skill: "deep", status: "expired" }),
+    ]);
     render_();
-    await screen.findByRole("button", { name: ASK });
+    expect(await screen.findByText("시간이 지나 취소됨")).toBeTruthy();
     expect(screen.queryByText("<b>요약문</b>")).toBeNull();
+    expect(screen.queryByText("완료")).toBeNull();
   });
+});
+
+test("two rapid clicks send exactly one request", async () => {
+  let resolve!: (v: unknown) => void;
+  requestIntentAnalysis.mockReturnValue(new Promise((res) => (resolve = res)));
+  render_();
+  const button = await screen.findByRole("button", { name: ASK });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(requestIntentAnalysis).toHaveBeenCalledTimes(1);
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => {
+    resolve({ requestId: "r1", command: "/skill-dashboard-intent r1", opened: true });
+  });
+  await vi.waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+});
+
+test("duplicate intent names and trigger phrases all render without warnings", async () => {
+  const dup: IntentResult = {
+    ...result,
+    intents: [result.intents[0], { ...result.intents[0] }],
+    suggestion: { description: "초안", triggers: ["같은 문구", "같은 문구"] },
+  };
+  pollIntentAnalyses.mockResolvedValue([analysis({ status: "done", result: dup, readCalls: 1, totalCalls: 1 })]);
+  const spy = vi.spyOn(console, "error");
+  render_();
+  expect((await screen.findAllByText("버그 분석")).length).toBe(2);
+  expect(screen.getAllByText("같은 문구").length).toBe(2);
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
 });
 
 test("polls every 2 s only while pending and stops after done or unmount", async () => {

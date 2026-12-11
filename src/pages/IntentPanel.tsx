@@ -20,6 +20,7 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
   const [copied, setCopied] = useState(false);
   const [draftCopyFailed, setDraftCopyFailed] = useState(false);
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const latest = items.find((a) => a.skill === skill);
   const pending = latest?.status === "pending";
@@ -50,6 +51,7 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
   }, [pending]);
 
   async function request() {
+    setBusy(true);
     setError("");
     setManual("");
     setCommandCopyFailed(false);
@@ -59,6 +61,8 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
       setItems(await api.pollIntentAnalyses());
     } catch (e) {
       setError(String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -69,12 +73,15 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
 
   async function accept() {
     setConsent(false);
+    setBusy(true);
     try {
       await api.installIntent();
       onChanged();
       await request();
     } catch (e) {
       setError(String(e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -115,19 +122,27 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
       <h4 className="intent-title">의도·개선 분석</h4>
       <p className="note">사용자의 Claude Code가 이 스킬을 부를 때 한 말과 설명문을 비교해 설명문 개선안을 냅니다. 앱은 SKILL.md를 고치지 않습니다.</p>
       <div className="intent-actions">
-        <button disabled={pending} onClick={ask}>
+        <button disabled={pending || busy} onClick={ask}>
           Claude Code로 분석 요청
         </button>
-        {latest && <span className="badge">{STATUS_LABEL[latest.status]}</span>}
+        {latest && (
+          <span className="badge" role="status">
+            {STATUS_LABEL[latest.status]}
+          </span>
+        )}
         {pending && latest && <button onClick={() => cancel(latest.requestId)}>요청 취소</button>}
       </div>
-      {error && <p className="error">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       {consent && (
         <div className="panel">
           <p>
             분석을 받으려면 분석용 스킬 하나를 <code>{status.claudeDir}\skills\skill-dashboard-intent</code> 에 설치해야 합니다. 이 스킬은 사용자가 직접 실행할 때만 동작하며, 결과 파일 하나만 씁니다.
           </p>
-          <button onClick={accept}>설치하고 계속</button> <button onClick={() => setConsent(false)}>취소</button>
+          <button disabled={busy} onClick={accept}>설치하고 계속</button> <button onClick={() => setConsent(false)}>취소</button>
         </div>
       )}
       {manual && (
@@ -136,14 +151,18 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
           <p>
             폴더: <code>%APPDATA%\SkillDashboard\workspace</code>
           </p>
-          <input readOnly value={manual} onFocus={(e) => e.target.select()} /> <button onClick={copyCommand}>명령 복사</button>
-          {commandCopyFailed && <p className="error">명령을 복사하지 못했습니다. 위 명령을 직접 선택해 복사하세요.</p>}
+          <input readOnly aria-label="분석 요청 명령" value={manual} onFocus={(e) => e.target.select()} /> <button onClick={copyCommand}>명령 복사</button>
+          {commandCopyFailed && (
+            <p className="error" role="alert">
+              명령을 복사하지 못했습니다. 위 명령을 직접 선택해 복사하세요.
+            </p>
+          )}
         </div>
       )}
       {latest && latest.status !== "expired" && <Steps stage={pending ? 2 : 3} />}
       {pending && <p className="note">열린 Claude Code 창에서 Enter를 누르면 분석이 시작됩니다.</p>}
       {latest?.status === "invalid" && (
-        <p className="error">
+        <p className="error" role="alert">
           결과 형식이 맞지 않습니다: <code>%APPDATA%\SkillDashboard\workspace\results\{latest.requestId}.json</code>
         </p>
       )}
@@ -159,8 +178,8 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
             <>
               <h5>의도</h5>
               <ul className="intent-list">
-                {result.intents.map((i) => (
-                  <li key={i.name}>
+                {result.intents.map((i, idx) => (
+                  <li key={`${idx}-${i.name}`}>
                     <strong>{i.name}</strong> <span className="badge">{SHARE_LABEL[i.share]}</span>
                     <div className="note">{i.description}</div>
                   </li>
@@ -184,14 +203,23 @@ export default function IntentPanel({ skill, status, onChanged }: Props) {
           <h5>고친 설명문 초안</h5>
           <p className="suggestion">{result.suggestion.description}</p>
           <button onClick={() => copyDraft(result.suggestion.description)}>설명문 복사</button>
-          {copied && <span className="note"> 복사했습니다.</span>}
-          {draftCopyFailed && <p className="error">초안을 복사하지 못했습니다. 위 글을 직접 선택해 복사하세요.</p>}
+          {copied && (
+            <span className="note" role="status">
+              {" "}
+              복사했습니다.
+            </span>
+          )}
+          {draftCopyFailed && (
+            <p className="error" role="alert">
+              초안을 복사하지 못했습니다. 위 글을 직접 선택해 복사하세요.
+            </p>
+          )}
           {result.suggestion.triggers.length > 0 && (
             <>
               <h5>발동 조건 문구 제안</h5>
               <div className="tile-tags">
-                {result.suggestion.triggers.map((t) => (
-                  <span key={t} className="tag">
+                {result.suggestion.triggers.map((t, idx) => (
+                  <span key={`${idx}-${t}`} className="tag">
                     {t}
                   </span>
                 ))}
