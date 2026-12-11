@@ -47,6 +47,9 @@ fn copy_and_verify(src: &Path, dst: &Path) -> Result<()> {
 }
 
 pub fn copy_verify_remove(src: &Path, dst: &Path) -> Result<()> {
+    if dst.exists() {
+        bail!("복사할 위치에 이미 같은 이름이 있습니다: {}", dst.display());
+    }
     if let Err(e) = copy_and_verify(src, dst) {
         let _ = remove_any(dst);
         return Err(e);
@@ -64,14 +67,22 @@ fn move_path(src: &Path, dst: &Path) -> Result<()> {
     }
 }
 
-/// skills.path → 실제로 옮길 대상 (SKILL.md면 상위 폴더, 명령 파일이면 그 파일).
+/// skills.path → 실제로 옮길 대상.
+/// `.../skills/<이름>/SKILL.md` 이면 그 폴더, 그 밖(명령 파일, 이름이 SKILL.md 인 명령 파일 포함)은 그 파일 하나.
 fn target_of(skill_path: &str) -> PathBuf {
     let path = PathBuf::from(skill_path);
     if path.file_name().map_or(false, |n| n == "SKILL.md") {
-        path.parent().map(Path::to_path_buf).unwrap_or(path)
-    } else {
-        path
+        if let Some(dir) = path.parent() {
+            let under_skills = dir
+                .parent()
+                .and_then(|p| p.file_name())
+                .map_or(false, |n| n.to_string_lossy().eq_ignore_ascii_case("skills"));
+            if under_skills {
+                return dir.to_path_buf();
+            }
+        }
     }
+    path
 }
 
 pub fn archive(conn: &Connection, paths: &Paths, skill_path: &str) -> Result<String> {
@@ -105,15 +116,17 @@ pub fn archive(conn: &Connection, paths: &Paths, skill_path: &str) -> Result<Str
     let record = (|| -> Result<()> {
         let origin = serde_json::json!({"id": id, "invokeName": invoke_name, "originalPath": original, "archivedAt": archived_at});
         fs::write(slot.join("origin.json"), serde_json::to_string_pretty(&origin)?)?;
-        conn.execute(
+        // 두 쓰기는 함께 성공하거나 함께 취소된다 (실패하면 tx 가 drop 되면서 롤백).
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO archives(id,invoke_name,original_path,archived_at) VALUES(?1,?2,?3,?4)",
             params![id, invoke_name, original, archived_at],
         )?;
-        conn.execute("DELETE FROM skills WHERE path=?1", [skill_path])?;
+        tx.execute("DELETE FROM skills WHERE path=?1", [skill_path])?;
+        tx.commit()?;
         Ok(())
     })();
     if let Err(e) = record {
-        let _ = conn.execute("DELETE FROM archives WHERE id=?1", [&id]);
         return match move_path(&dest, &target) {
             Ok(()) => {
                 let _ = fs::remove_dir_all(&slot);
@@ -300,5 +313,94 @@ mod tests {
         copy_verify_remove(&file, &tmp.path().join("moved.md")).unwrap();
         assert!(!file.exists());
         assert_eq!(fs::read_to_string(tmp.path().join("moved.md")).unwrap(), "one");
+    }
+
+    #[test]
+    fn command_file_named_skill_md_is_archived_as_single_file() {
+        let (_t, paths, conn) = setup();
+        let commands = paths.claude_dir.join("commands");
+        fs::create_dir_all(&commands).unwrap();
+        fs::write(commands.join("SKILL.md"), "cmd").unwrap();
+        fs::write(commands.join("other.md"), "other").unwrap();
+        let path = commands.join("SKILL.md").to_string_lossy().to_string();
+        conn.execute(
+            "INSERT INTO skills(invoke_name,source,path,description,content_hash,has_frontmatter,model_invocable,user_invocable)
+             VALUES('SKILL','project',?1,'d','h',1,1,1)",
+            [&path],
+        )
+        .unwrap();
+        let id = archive(&conn, &paths, &path).unwrap();
+        assert!(commands.is_dir());
+        assert!(!commands.join("SKILL.md").exists());
+        assert_eq!(fs::read_to_string(commands.join("other.md")).unwrap(), "other");
+        restore(&conn, &paths, &id).unwrap();
+        assert_eq!(fs::read_to_string(commands.join("SKILL.md")).unwrap(), "cmd");
+        assert_eq!(fs::read_to_string(commands.join("other.md")).unwrap(), "other");
+    }
+
+    #[test]
+    fn copy_verify_remove_refuses_existing_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("a.md");
+        let dst = tmp.path().join("b.md");
+        fs::write(&src, "src").unwrap();
+        fs::write(&dst, "keep me").unwrap();
+        let err = copy_verify_remove(&src, &dst).unwrap_err();
+        assert!(format!("{err:#}").contains("b.md"));
+        assert_eq!(fs::read_to_string(&src).unwrap(), "src");
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "keep me");
+    }
+
+    #[cfg(windows)]
+    mod locked {
+        use super::*;
+        use std::fs::OpenOptions;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        #[test]
+        fn archive_of_locked_folder_changes_nothing() {
+            let (_t, paths, conn) = setup();
+            let path = add_skill(&conn, &paths, "deep", "personal");
+            let dir = paths.claude_dir.join("skills").join("deep");
+            let _lock = OpenOptions::new().read(true).share_mode(0).open(dir.join("references").join("a.md")).unwrap();
+            assert!(archive(&conn, &paths, &path).is_err());
+            assert_eq!(fs::read_to_string(dir.join("SKILL.md")).unwrap(), "skill deep");
+            assert_eq!(fs::read_dir(paths.archive_dir()).unwrap().count(), 0);
+            let archives: i64 = conn.query_row("SELECT COUNT(*) FROM archives", [], |r| r.get(0)).unwrap();
+            let skills: i64 = conn.query_row("SELECT COUNT(*) FROM skills WHERE path=?1", [&path], |r| r.get(0)).unwrap();
+            assert_eq!((archives, skills), (0, 1));
+        }
+
+        #[test]
+        fn undeletable_source_keeps_verified_copy_and_names_both_paths() {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("src");
+            fs::create_dir_all(&src).unwrap();
+            fs::write(src.join("a.txt"), "a").unwrap();
+            // 읽기는 허용하고 삭제는 막는 잠금 (FILE_SHARE_READ = 1)
+            let _lock = OpenOptions::new().read(true).share_mode(1).open(src.join("a.txt")).unwrap();
+            let dst = tmp.path().join("dst");
+            let err = copy_verify_remove(&src, &dst).unwrap_err();
+            let msg = format!("{err:#}");
+            assert!(msg.contains("src") && msg.contains("dst"), "{msg}");
+            assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "a");
+            assert!(src.join("a.txt").exists());
+        }
+
+        #[test]
+        fn failed_copy_removes_partial_destination_and_keeps_source() {
+            let tmp = tempfile::tempdir().unwrap();
+            let src = tmp.path().join("src");
+            fs::create_dir_all(&src).unwrap();
+            fs::write(src.join("a.txt"), "a").unwrap();
+            fs::write(src.join("b.txt"), "b").unwrap();
+            let lock = OpenOptions::new().read(true).share_mode(0).open(src.join("b.txt")).unwrap();
+            let dst = tmp.path().join("dst");
+            assert!(copy_verify_remove(&src, &dst).is_err());
+            assert!(!dst.exists());
+            drop(lock);
+            assert_eq!(fs::read_to_string(src.join("a.txt")).unwrap(), "a");
+            assert_eq!(fs::read_to_string(src.join("b.txt")).unwrap(), "b");
+        }
     }
 }
