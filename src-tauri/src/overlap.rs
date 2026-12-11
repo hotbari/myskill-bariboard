@@ -3,7 +3,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 
-pub const THRESHOLD: f64 = 0.35;
+pub const THRESHOLD: f64 = 0.55;
 
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
