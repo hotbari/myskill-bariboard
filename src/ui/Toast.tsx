@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { IconAlert, IconCircleCheck, IconX } from "./icons";
 
-type Kind = "success" | "error";
+type Kind = "success" | "error" | "info";
 interface ToastItem {
   id: number;
   kind: Kind;
@@ -49,7 +49,7 @@ function ToastView({ item, onClose }: { item: ToastItem; onClose: () => void }) 
     return () => clearTimeout(timer);
   }, [onClose, sticky]);
 
-  const Icon = item.kind === "error" ? IconAlert : IconCircleCheck;
+  const Icon = item.kind === "success" ? IconCircleCheck : IconAlert;
   return (
     <div className={`toast toast-${item.kind}`} role={item.kind === "error" ? "alert" : undefined}>
       <Icon size={18} />

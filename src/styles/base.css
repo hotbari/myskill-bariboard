@@ -458,14 +458,14 @@ thead th {
   color: var(--text-muted);
   white-space: nowrap;
 }
-th .sort {
+.sort {
   all: unset;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   cursor: pointer;
 }
-th .sort:focus-visible {
+.sort:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -670,19 +670,16 @@ tbody tr[data-selected="true"] {
 .split.has-detail {
   grid-template-columns: minmax(0, 1fr) 300px;
 }
-.clamp {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
 .bar {
+  display: block;
+  width: 56px;
   height: 4px;
-  margin-top: 4px;
+  margin-top: 2px;
   border-radius: 2px;
   background: var(--surface-2);
 }
-.bar > div {
+.bar > span {
+  display: block;
   height: 100%;
   border-radius: 2px;
   background: var(--accent);
@@ -918,4 +915,243 @@ tbody tr[data-selected="true"] {
 .board .brand-mascot {
   --mascot-body: #ffffff;
   --mascot-face: var(--board-bg);
+}
+
+/* ---------- 스킬 목록: 한 줄 행, 올린 행이 떠오름 ---------- */
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.filter-row .search {
+  margin-bottom: 6px;
+}
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.tabs .tab {
+  min-height: 0;
+  padding: var(--space-2) 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
+.tabs .tab:hover {
+  color: var(--text);
+  background: transparent;
+}
+.tabs .tab[aria-pressed="true"] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.tab-count {
+  margin-left: 2px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.dtable {
+  --cols: minmax(150px, 1.2fr) minmax(0, 2fr) 92px 96px 100px 92px 72px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  font-size: 0.8125rem;
+}
+.dtable.no-desc {
+  --cols: minmax(150px, 1.4fr) 92px 96px 100px 92px 72px;
+}
+.dtable.no-desc .c-desc {
+  display: none;
+}
+@media (max-width: 1099px) {
+  .dtable {
+    --cols: minmax(150px, 1.4fr) 92px 96px 100px 92px 72px;
+  }
+  .dtable .c-desc {
+    display: none;
+  }
+}
+.dhead,
+.drow {
+  display: grid;
+  grid-template-columns: var(--cols);
+  align-items: center;
+  column-gap: var(--space-3);
+  padding: 0 var(--space-3);
+}
+.dhead {
+  position: sticky;
+  top: calc(var(--space-5) * -1); /* .content 의 위쪽 안쪽 여백만큼 올려 맨 위에 붙인다 */
+  z-index: 3;
+  min-height: 40px;
+  margin: 0 calc(var(--space-2) * -1);
+  padding: 0 calc(var(--space-3) + var(--space-2));
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.drow {
+  position: relative;
+  isolation: isolate;
+  min-height: 46px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.drow:last-child {
+  border-bottom: 0;
+}
+.drow::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(var(--space-2) * -1);
+  z-index: -1;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-row);
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.drow:hover,
+.drow:focus-within {
+  z-index: 2;
+  border-bottom-color: transparent;
+}
+.drow:hover::before,
+.drow:focus-within::before {
+  opacity: 1;
+}
+.drow[data-selected="true"]::before {
+  opacity: 1;
+  background: var(--accent-soft);
+}
+.drow > [role="cell"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.drow .c-desc {
+  color: var(--text-muted);
+}
+.drow .c-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.drow .c-name .row-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dtable .num {
+  text-align: right;
+}
+.drow > .num:not(.c-actions) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+}
+.dhead [role="columnheader"].num .sort {
+  flex-direction: row-reverse;
+}
+.c-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.icon-act {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--border-control);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.drow:hover .icon-act,
+.drow:focus-within .icon-act {
+  color: var(--text);
+}
+.drow .icon-act:hover {
+  background: var(--surface-2);
+}
+.drow .icon-act[aria-pressed="true"] {
+  color: var(--accent);
+}
+.drow .icon-act[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.table-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pager .pager-btn {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.pager .pager-btn[aria-current="page"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.pager .pager-btn:disabled {
+  opacity: 0.45;
+}
+.pager-prev svg {
+  transform: scaleX(-1);
+}
+.pager-gap {
+  min-width: 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+.detail-loc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.detail section button[aria-disabled="true"],
+.detail-loc button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

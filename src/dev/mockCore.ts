@@ -10,6 +10,10 @@ const rows = [
   { invokeName: "stack-diagram", source: "synced", description: "Create cloud-architecture-style diagrams of tech stacks, system architectures, infra layouts.", hasFrontmatter: true, locations: [{ path: "C:\\Users\\user\\.claude\\skills\\synced\\stack-diagram", archivable: false }], callsUser: 1, callsModel: 0, lastUsed: iso(44) },
   { invokeName: "legacy-helper", source: "project", description: "", hasFrontmatter: false, locations: [{ path: "C:\\Work\\app\\.claude\\skills\\legacy-helper", archivable: true }], callsUser: 0, callsModel: 0, lastUsed: null },
 ];
+// 쪽 나누기 확인용 가짜 행
+for (let i = 1; i <= 58; i++) {
+  rows.push({ invokeName: `sample-skill-${String(i).padStart(2, "0")}`, source: i % 3 === 0 ? "plugin" : "project", description: `확인용 가짜 스킬 ${i}번의 설명입니다. 한 줄에 다 들어가지 않을 만큼 길게 써서 말줄임이 어떻게 보이는지 확인합니다.`, hasFrontmatter: true, locations: [{ path: `C:\Work\app\.claude\skills\sample-skill-${i}`, archivable: i % 3 !== 0 }], callsUser: i % 7, callsModel: i % 5, lastUsed: i % 4 ? iso(i) : null });
+}
 const archives: { id: string; invokeName: string; originalPath: string; archivedAt: string; restoredAt: null }[] = [];
 let judged = false;
 

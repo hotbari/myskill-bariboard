@@ -57,7 +57,7 @@ test("zero-call filter hides used skills", async () => {
 test("source filter keeps only the chosen source", async () => {
   render(<SkillList status={status} version={0} onChanged={() => {}} />);
   await screen.findByText("deep");
-  fireEvent.change(screen.getByLabelText("출처"), { target: { value: "plugin" } });
+  fireEvent.click(screen.getByRole("button", { name: /^플러그인/ }));
   expect(screen.queryByText("deep")).toBeNull();
   expect(screen.getByText("superpowers:brainstorming")).toBeTruthy();
 });
@@ -73,12 +73,19 @@ test("changing the period reloads with a cutoff date", async () => {
   expect(Math.round(days)).toBe(30);
 });
 
-test("archive button is disabled for plugin skills and calls archive for personal ones", async () => {
+test("archive icon is aria-disabled for plugin skills and calls archive for personal ones", async () => {
   const onChanged = vi.fn();
-  render(<SkillList status={status} version={0} onChanged={onChanged} />);
+  render(
+    <ToastProvider>
+      <SkillList status={status} version={0} onChanged={onChanged} />
+    </ToastProvider>,
+  );
   await screen.findByText("deep");
-  const buttons = screen.getAllByRole("button", { name: "보관" }) as HTMLButtonElement[];
-  expect(buttons.map((b) => b.disabled)).toEqual([false, false, true]);
+  const buttons = screen.getAllByRole("button", { name: /보관$/ });
+  expect(buttons.map((b) => b.getAttribute("aria-disabled"))).toEqual([null, null, "true"]);
+  fireEvent.click(buttons[2]);
+  expect(await screen.findByText("플러그인 스킬은 플러그인 단위로만 끌 수 있습니다")).toBeTruthy();
+  expect(archiveSkill).not.toHaveBeenCalled();
   fireEvent.click(buttons[1]);
   await vi.waitFor(() => expect(archiveSkill).toHaveBeenCalledWith("C:\\c\\skills\\idle\\SKILL.md"));
   await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
@@ -88,7 +95,7 @@ test("archive failure shows the error text", async () => {
   archiveSkill.mockRejectedValue("옮기지 못했습니다");
   render(<SkillList status={status} version={0} onChanged={() => {}} />);
   await screen.findByText("deep");
-  fireEvent.click(screen.getAllByRole("button", { name: "보관" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "deep 보관" }));
   expect(await screen.findByText(/옮기지 못했습니다/)).toBeTruthy();
 });
 
@@ -131,10 +138,65 @@ test("archiving shows a toast whose undo restores the skill", async () => {
     </ToastProvider>,
   );
   await screen.findByText("deep");
-  fireEvent.click(screen.getAllByRole("button", { name: "보관" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "deep 보관" }));
   const undo = await screen.findByRole("button", { name: "실행 취소" });
   expect(archiveSkill).toHaveBeenCalled();
   fireEvent.click(undo);
   await vi.waitFor(() => expect(restoreArchive).toHaveBeenCalledWith("id-1"));
   expect(onChanged).toHaveBeenCalledTimes(2);
+});
+
+function manyRows(n: number): SkillReport {
+  return {
+    rows: Array.from({ length: n }, (_, i) => ({
+      invokeName: `skill-${String(i + 1).padStart(3, "0")}`, source: "personal" as const, description: "d", hasFrontmatter: true,
+      locations: [{ path: `C:\\c\\skills\\s${i}\\SKILL.md`, archivable: true }], callsUser: 0, callsModel: 0, lastUsed: null,
+    })),
+    unknown: [],
+  };
+}
+
+test("shows 25 rows per page with a count footer and page buttons", async () => {
+  getReport.mockResolvedValue(manyRows(60));
+  render(<SkillList status={status} version={0} onChanged={() => {}} />);
+  await screen.findByText("skill-001");
+  expect(screen.getByText("표시 1–25 / 60개")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "skill-025" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "skill-026" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "3쪽" }));
+  expect(screen.getByText("표시 51–60 / 60개")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "skill-060" })).toBeTruthy();
+  expect((screen.getByRole("button", { name: "다음 쪽" }) as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.change(screen.getByLabelText("이름·설명 검색"), { target: { value: "skill-00" } });
+  expect(screen.getByText("표시 1–9 / 9개")).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "쪽 이동" })).toBeNull();
+});
+
+test("source tabs show the number of skills per source", async () => {
+  render(<SkillList status={status} version={0} onChanged={() => {}} />);
+  await screen.findByText("deep");
+  expect(screen.getByRole("button", { name: "전체 3" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "개인 2" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "플러그인 1" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "개인 2" }));
+  expect(screen.getByRole("button", { name: "개인 2" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("a skill present in several places opens the detail to pick which one to archive", async () => {
+  getReport.mockResolvedValue({
+    rows: [{ invokeName: "dup", source: "project", description: "x", hasFrontmatter: true, callsUser: 1, callsModel: 0, lastUsed: null,
+      locations: [{ path: "C:\\a\\dup", archivable: true }, { path: "C:\\b\\dup", archivable: true }] }],
+    unknown: [],
+  });
+  render(
+    <ToastProvider>
+      <SkillList status={status} version={0} onChanged={() => {}} />
+    </ToastProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "dup 보관" }));
+  expect(archiveSkill).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "C:\\b\\dup 보관" }));
+  await vi.waitFor(() => expect(archiveSkill).toHaveBeenCalledWith("C:\\b\\dup"));
 });
