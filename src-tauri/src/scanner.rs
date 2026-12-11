@@ -57,7 +57,7 @@ fn skills_in(dir: &Path, source: &'static str, prefix: Option<&str>, skip: &[&st
 }
 
 /// `.claude/commands` 아래 md 파일. 하위 폴더는 콜론으로 잇는다 (frontend/component.md → frontend:component).
-fn commands_in(dir: &Path, out: &mut Vec<Found>) {
+fn commands_in(dir: &Path, source: &'static str, out: &mut Vec<Found>) {
     for entry in WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
         let path = entry.path();
         if !entry.file_type().is_file() || path.extension().map_or(true, |x| x != "md") {
@@ -70,7 +70,7 @@ fn commands_in(dir: &Path, out: &mut Vec<Found>) {
             .map(|c| c.as_os_str().to_string_lossy().to_string())
             .collect::<Vec<_>>()
             .join(":");
-        if let Some(mut found) = read_skill(path, &name, "project", None) {
+        if let Some(mut found) = read_skill(path, &name, source, None) {
             found.invoke_name = name;
             out.push(found);
         }
@@ -115,9 +115,19 @@ pub fn extra_dirs(conn: &Connection) -> Result<Vec<String>> {
     })
 }
 
+/// `/`를 `\`로 바꾸고 끝의 구분자를 없앤다. `C:\` 같은 드라이브 루트는 그대로 둔다.
+fn normalize_root(p: &Path) -> PathBuf {
+    let text = p.to_string_lossy().replace('/', "\\");
+    let trimmed = text.trim_end_matches('\\');
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        return PathBuf::from(format!("{trimmed}\\"));
+    }
+    PathBuf::from(trimmed)
+}
+
 pub fn scan(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     let claude = &paths.claude_dir;
-    let claude_key = claude.to_string_lossy().to_lowercase();
+    let claude_key = normalize_root(claude).to_string_lossy().to_lowercase();
     let mut found: Vec<Found> = Vec::new();
 
     let personal = claude.join("skills");
@@ -129,6 +139,8 @@ pub fn scan(conn: &mut Connection, paths: &Paths) -> Result<usize> {
             found.extend(read_skill(entry.path(), &fallback, "synced", None));
         }
     }
+
+    commands_in(&claude.join("commands"), "personal", &mut found);
 
     let mut roots: Vec<PathBuf> = Vec::new();
     match installed_plugins(claude) {
@@ -150,7 +162,7 @@ pub fn scan(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     roots.extend(extra_dirs(conn)?.into_iter().map(PathBuf::from));
 
     let mut visited: HashSet<String> = HashSet::new();
-    for root in roots {
+    for root in roots.into_iter().map(|r| normalize_root(&r)) {
         if !root.exists() {
             continue;
         }
@@ -161,7 +173,7 @@ pub fn scan(conn: &mut Connection, paths: &Paths) -> Result<usize> {
                 continue;
             }
             skills_in(&dot.join("skills"), "project", None, &[], &mut found);
-            commands_in(&dot.join("commands"), &mut found);
+            commands_in(&dot.join("commands"), "project", &mut found);
         }
     }
 
@@ -317,6 +329,32 @@ mod tests {
         scan(&mut conn, &paths).unwrap();
         assert_eq!(names(&conn, "project"), Vec::<String>::new());
         assert_eq!(names(&conn, "personal"), vec!["personal-one"]);
+    }
+
+    #[test]
+    fn personal_commands_are_listed_as_personal_and_not_double_listed() {
+        let (tmp, paths, mut conn) = setup();
+        write(&paths.claude_dir.join("commands/ship.md"), "---\ndescription: ship it\n---\n");
+        write(&paths.claude_dir.join("commands/frontend/component.md"), "make a component");
+        conn.execute("INSERT INTO seen_projects(path) VALUES(?1)", [tmp.path().to_string_lossy().to_string()]).unwrap();
+        let json = serde_json::to_string(&vec![tmp.path().to_string_lossy().to_string()]).unwrap();
+        db::set_setting(&conn, "extra_dirs", &json).unwrap();
+        scan(&mut conn, &paths).unwrap();
+        assert_eq!(names(&conn, "personal"), vec!["frontend:component", "ship"]);
+        assert_eq!(names(&conn, "project"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn extra_dir_with_forward_slashes_or_trailing_separator_is_the_same_root() {
+        let (tmp, paths, mut conn) = setup();
+        write(&paths.claude_dir.join("skills/mine/SKILL.md"), &skill("mine", "m"));
+        let slash = '\u{5c}';
+        let root = tmp.path().to_string_lossy().replace(slash, "/");
+        let json = serde_json::to_string(&vec![root.clone(), format!("{root}/"), format!("{}{slash}", tmp.path().to_string_lossy())]).unwrap();
+        db::set_setting(&conn, "extra_dirs", &json).unwrap();
+        scan(&mut conn, &paths).unwrap();
+        assert_eq!(names(&conn, "project"), Vec::<String>::new());
+        assert_eq!(names(&conn, "personal"), vec!["mine"]);
     }
 
     #[test]
