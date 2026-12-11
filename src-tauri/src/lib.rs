@@ -4,6 +4,7 @@ pub mod commands;
 pub mod db;
 pub mod frontmatter;
 pub mod ingest;
+pub mod intent;
 pub mod overlap;
 pub mod paths;
 pub mod scanner;
