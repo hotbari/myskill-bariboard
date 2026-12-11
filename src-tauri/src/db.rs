@@ -49,15 +49,33 @@ CREATE TABLE IF NOT EXISTS judgements(
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
 
+/// 판단 기록 테이블에 종류(`kind`)와 부가 정보(`meta_json`) 열을 더한다. 이미 있으면 건너뛴다.
+fn migrate(conn: &Connection) -> Result<()> {
+    let cols: Vec<String> = {
+        let mut st = conn.prepare("PRAGMA table_info(judgements)")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows
+    };
+    if !cols.iter().any(|c| c == "kind") {
+        conn.execute("ALTER TABLE judgements ADD COLUMN kind TEXT NOT NULL DEFAULT 'overlap'", [])?;
+    }
+    if !cols.iter().any(|c| c == "meta_json") {
+        conn.execute("ALTER TABLE judgements ADD COLUMN meta_json TEXT", [])?;
+    }
+    Ok(())
+}
+
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(SCHEMA)?;
+    migrate(&conn)?;
     Ok(conn)
 }
 
 pub fn open_in_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
     conn.execute_batch(SCHEMA)?;
+    migrate(&conn)?;
     Ok(conn)
 }
 
@@ -82,6 +100,35 @@ pub fn now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn judgements_has_kind_and_meta_columns_with_overlap_default() {
+        let conn = open_in_memory().unwrap();
+        conn.execute("INSERT INTO judgements(request_id,skills_json,status,requested_at) VALUES('r','[]','pending','t')", []).unwrap();
+        let (kind, meta): (String, Option<String>) = conn
+            .query_row("SELECT kind, meta_json FROM judgements", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(kind, "overlap");
+        assert_eq!(meta, None);
+    }
+
+    #[test]
+    fn migrates_a_database_created_before_the_columns_existed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("old.db");
+        {
+            let old = Connection::open(&file).unwrap();
+            old.execute_batch(
+                "CREATE TABLE judgements(request_id TEXT PRIMARY KEY, skills_json TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT, requested_at TEXT NOT NULL, completed_at TEXT);
+                 INSERT INTO judgements(request_id,skills_json,status,requested_at) VALUES('old','[\"a\",\"b\"]','done','t');",
+            )
+            .unwrap();
+        }
+        let conn = open(&file).unwrap();
+        let kind: String = conn.query_row("SELECT kind FROM judgements WHERE request_id='old'", [], |r| r.get(0)).unwrap();
+        assert_eq!(kind, "overlap");
+        open(&file).unwrap(); // 두 번째 열기도 오류 없이 통과한다
+    }
 
     #[test]
     fn schema_creates_all_tables() {
