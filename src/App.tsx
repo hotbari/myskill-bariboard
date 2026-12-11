@@ -5,7 +5,7 @@ import Overlaps from "./pages/Overlaps";
 import ArchivePage from "./pages/ArchivePage";
 import StatusPage from "./pages/StatusPage";
 import BrandMascot from "./ui/BrandMascot";
-import { IconArchive, IconCursor, IconLayers, IconList, IconMonitor, IconMoon, IconRefresh, IconSliders, IconSun } from "./ui/icons";
+import { IconArchive, IconLayers, IconList, IconMonitor, IconMoon, IconRefresh, IconSliders, IconSun } from "./ui/icons";
 import { ToastProvider } from "./ui/Toast";
 import { useTheme, type ThemeChoice } from "./ui/theme";
 
@@ -118,14 +118,20 @@ export default function App() {
           </div>
           <ul className="board-list">
             {TABS.map(([key, label, Icon], i) => (
-              <li key={key}>
+              <li key={key} data-current={tab === key ? "true" : undefined}>
+                <span className="ticks" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </span>
                 <button
                   ref={i === 0 ? firstItemRef : undefined}
                   className="board-item"
                   aria-current={tab === key ? "page" : undefined}
                   onClick={() => go(key)}
                 >
-                  <IconCursor size={16} className="board-cursor" />
                   <Icon size={18} />
                   {label}
                 </button>

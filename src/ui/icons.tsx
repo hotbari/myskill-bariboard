@@ -175,13 +175,6 @@ export const IconTriangleAlert = (p: IconProps) => (
   </Svg>
 );
 
-/** 메뉴판에서 지금 가리키는 항목 옆에 놓이는 작은 커서. */
-export const IconCursor = (p: IconProps) => (
-  <Svg {...p}>
-    <path d="M5 3.5 19 10l-6.2 2L10.5 19z" fill="currentColor" fillOpacity={0.9} />
-  </Svg>
-);
-
 export type MascotMood = "smile" | "oops" | "sleepy";
 
 interface MascotProps {
