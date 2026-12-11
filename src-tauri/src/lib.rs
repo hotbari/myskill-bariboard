@@ -8,6 +8,7 @@ pub mod overlap;
 pub mod paths;
 pub mod scanner;
 pub mod stats;
+pub mod utterance;
 
 use std::sync::Mutex;
 
