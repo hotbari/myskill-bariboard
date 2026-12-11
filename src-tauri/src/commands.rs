@@ -1,0 +1,193 @@
+use crate::{archive, bridge, db, ingest, overlap, scanner, stats, AppState};
+use serde::Serialize;
+use std::time::Duration;
+use tauri::State;
+
+/// 결과 파일이 마지막으로 수정된 뒤 이만큼 지나야 읽는다.
+const RESULT_MIN_AGE: Duration = Duration::from_secs(2);
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub claude_dir_found: bool,
+    pub claude_dir: String,
+    pub last_ingest: Option<String>,
+    pub first_record: Option<String>,
+    pub parse_errors: i64,
+    pub ingest_failed_files: i64,
+    pub plugins_warning: bool,
+    pub extra_dirs: Vec<String>,
+    pub judge_installed: bool,
+    pub deep_link_registered: bool,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct JudgeStart {
+    pub request_id: String,
+    pub command: String,
+    pub opened: bool,
+}
+
+fn text<T>(result: anyhow::Result<T>) -> Result<T, String> {
+    result.map_err(|e| format!("{e:#}"))
+}
+
+pub fn status_of(state: &AppState) -> anyhow::Result<Status> {
+    let conn = state.db.lock().unwrap();
+    let parse_errors: i64 = conn.query_row("SELECT COALESCE(SUM(parse_errors),0) FROM ingest_files", [], |r| r.get(0))?;
+    Ok(Status {
+        claude_dir_found: state.paths.claude_dir.is_dir(),
+        claude_dir: state.paths.claude_dir.to_string_lossy().to_string(),
+        last_ingest: db::get_setting(&conn, "last_ingest")?,
+        first_record: db::get_setting(&conn, "first_record")?,
+        parse_errors,
+        ingest_failed_files: db::get_setting(&conn, "ingest_failed_files")?.and_then(|v| v.parse().ok()).unwrap_or(0),
+        plugins_warning: db::get_setting(&conn, "plugins_warning")?.as_deref() == Some("1"),
+        extra_dirs: scanner::extra_dirs(&conn)?,
+        judge_installed: bridge::judge_installed(&state.paths),
+        deep_link_registered: bridge::deep_link_registered(),
+    })
+}
+
+pub fn do_refresh(state: &AppState) -> anyhow::Result<Status> {
+    if state.paths.claude_dir.is_dir() {
+        let mut conn = state.db.lock().unwrap();
+        ingest::ingest(&mut conn, &state.paths)?;
+        scanner::scan(&mut conn, &state.paths)?;
+    }
+    status_of(state)
+}
+
+#[tauri::command(async)]
+pub fn refresh(state: State<'_, AppState>) -> Result<Status, String> {
+    text(do_refresh(&state))
+}
+
+#[tauri::command]
+pub fn get_status(state: State<'_, AppState>) -> Result<Status, String> {
+    text(status_of(&state))
+}
+
+#[tauri::command]
+pub fn get_report(state: State<'_, AppState>, since: Option<String>) -> Result<stats::SkillReport, String> {
+    let conn = state.db.lock().unwrap();
+    text(stats::report(&conn, since.as_deref()))
+}
+
+#[tauri::command]
+pub fn get_overlaps(state: State<'_, AppState>) -> Result<Vec<overlap::OverlapGroup>, String> {
+    let conn = state.db.lock().unwrap();
+    text(overlap::compute(&conn))
+}
+
+#[tauri::command]
+pub fn archive_skill(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let conn = state.db.lock().unwrap();
+    text(archive::archive(&conn, &state.paths, &path))
+}
+
+#[tauri::command]
+pub fn list_archives(state: State<'_, AppState>) -> Result<Vec<archive::ArchiveEntry>, String> {
+    let conn = state.db.lock().unwrap();
+    text(archive::list(&conn))
+}
+
+#[tauri::command]
+pub fn restore_archive(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut conn = state.db.lock().unwrap();
+    text(archive::restore(&conn, &state.paths, &id))?;
+    text(scanner::scan(&mut conn, &state.paths)).map(|_| ())
+}
+
+#[tauri::command]
+pub fn set_extra_dirs(state: State<'_, AppState>, dirs: Vec<String>) -> Result<(), String> {
+    let cleaned: Vec<String> = dirs.into_iter().map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect();
+    let conn = state.db.lock().unwrap();
+    text(db::set_setting(&conn, "extra_dirs", &serde_json::to_string(&cleaned).map_err(|e| e.to_string())?))
+}
+
+#[tauri::command]
+pub fn install_judge(state: State<'_, AppState>) -> Result<(), String> {
+    text(bridge::install_judge_skill(&state.paths))
+}
+
+#[tauri::command]
+pub fn request_judgement(state: State<'_, AppState>, names: Vec<String>) -> Result<JudgeStart, String> {
+    if !bridge::judge_installed(&state.paths) {
+        return Err("분석용 스킬이 설치되지 않았습니다".to_string());
+    }
+    let request_id = {
+        let conn = state.db.lock().unwrap();
+        text(bridge::create_request(&conn, &state.paths, &names))?
+    };
+    let opened = bridge::deep_link_registered()
+        && bridge::open_deep_link(&bridge::deep_link_url(&request_id, &state.paths.workspace_dir()));
+    Ok(JudgeStart { command: bridge::slash_command(&request_id), request_id, opened })
+}
+
+#[tauri::command]
+pub fn poll_judgements(state: State<'_, AppState>) -> Result<Vec<bridge::Judgement>, String> {
+    let conn = state.db.lock().unwrap();
+    text(bridge::collect_results(&conn, &state.paths, RESULT_MIN_AGE))?;
+    text(bridge::list_judgements(&conn))
+}
+
+#[tauri::command]
+pub fn cancel_judgement(state: State<'_, AppState>, request_id: String) -> Result<(), String> {
+    let conn = state.db.lock().unwrap();
+    text(bridge::cancel(&conn, &state.paths, &request_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::Paths;
+    use std::fs;
+    use std::sync::Mutex;
+
+    fn state() -> (tempfile::TempDir, AppState) {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { claude_dir: tmp.path().join(".claude"), data_dir: tmp.path().join("data") };
+        paths.ensure_dirs().unwrap();
+        let conn = db::open_in_memory().unwrap();
+        (tmp, AppState { db: Mutex::new(conn), paths })
+    }
+
+    #[test]
+    fn refresh_without_claude_dir_reports_not_found() {
+        let (_t, st) = state();
+        let status = do_refresh(&st).unwrap();
+        assert!(!status.claude_dir_found);
+        assert_eq!(status.last_ingest, None);
+    }
+
+    #[test]
+    fn refresh_ingests_then_scans_project_seen_in_transcripts() {
+        let (tmp, st) = state();
+        let repo = tmp.path().join("repo");
+        // 조상 탐색이 repo에서 멈추게 한다(임시 폴더 상위에 .git이 있을 수 있다).
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir_all(repo.join(".claude").join("skills").join("build")).unwrap();
+        fs::write(repo.join(".claude").join("skills").join("build").join("SKILL.md"), "---\nname: build\ndescription: b\n---\n").unwrap();
+        let proj = st.paths.claude_dir.join("projects").join("p");
+        fs::create_dir_all(&proj).unwrap();
+        let line = serde_json::json!({"type":"assistant","timestamp":"2026-11-01T00:00:00.000Z","sessionId":"s","cwd":repo.to_string_lossy(),"uuid":"u",
+            "message":{"content":[{"type":"tool_use","id":"t1","name":"Skill","input":{"skill":"build"}}]}});
+        fs::write(proj.join("s.jsonl"), format!("{line}\n{{broken\n")).unwrap();
+
+        let status = do_refresh(&st).unwrap();
+        assert!(status.claude_dir_found);
+        assert!(status.last_ingest.is_some());
+        assert_eq!(status.first_record.as_deref(), Some("2026-11-01T00:00:00.000Z"));
+        assert_eq!(status.parse_errors, 1);
+        assert_eq!(status.ingest_failed_files, 0);
+        assert!(!status.plugins_warning);
+
+        let conn = st.db.lock().unwrap();
+        let report = stats::report(&conn, None).unwrap();
+        assert_eq!(report.rows.len(), 1);
+        assert_eq!(report.rows[0].invoke_name, "build");
+        assert_eq!(report.rows[0].calls_model, 1);
+    }
+}
