@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { IconCheck, IconX, Mascot } from "../ui/icons";
+import { IconX, Mascot } from "../ui/icons";
 import { api, WHY_NOT, type Judgement, type OverlapGroup, type SkillReport, type Status, type Verdict } from "../api";
+import Steps from "../ui/Steps";
 import { useToast } from "../ui/Toast";
 
 const VERDICT_LABEL: Record<Verdict, string> = { keep: "유지", archive: "보관 권고", merge: "통합 권고" };
@@ -10,21 +11,6 @@ interface Props {
   status: Status;
   version: number;
   onChanged: () => void;
-}
-
-const STEPS = ["요청 보냄", "Claude Code에서 Enter", "결과 확인"];
-
-function Steps({ stage }: { stage: 1 | 2 | 3 }) {
-  return (
-    <ol className="steps" aria-label="판단 진행 단계">
-      {STEPS.map((label, i) => (
-        <li key={label} className={i + 1 < stage ? "done" : i + 1 === stage ? "now" : ""} aria-current={i + 1 === stage ? "step" : undefined}>
-          <span className="dot">{i + 1 < stage ? <IconCheck size={12} /> : i + 1}</span>
-          {label}
-        </li>
-      ))}
-    </ol>
-  );
 }
 
 export default function Overlaps({ status, version, onChanged }: Props) {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { api, day, SOURCE_LABEL, WHY_NOT, type SkillReport, type SkillRow, type Source, type Status } from "../api";
 import Pager from "../ui/Pager";
+import IntentPanel from "./IntentPanel";
 import { IconArchive, IconArrowDown, IconArrowUp, IconEye, IconSearch, IconUpDown, IconX, Mascot } from "../ui/icons";
 import { useToast } from "../ui/Toast";
 
@@ -342,6 +343,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
                 </dd>
               ))}
             </dl>
+            <IntentPanel key={detail.invokeName} skill={detail.invokeName} status={status} onChanged={onChanged} />
           </aside>
         )}
       </div>

@@ -39,6 +39,7 @@ export interface Status {
   pluginsWarning: boolean;
   extraDirs: string[];
   judgeInstalled: boolean;
+  intentInstalled: boolean;
   deepLinkRegistered: boolean;
 }
 
@@ -78,6 +79,26 @@ export interface JudgeStart {
   opened: boolean;
 }
 
+export interface IntentResult {
+  requestId: string;
+  skill: string;
+  summary: string;
+  intents: { name: string; share: "high" | "medium" | "low"; description: string }[];
+  gaps: { kind: "out_of_scope" | "unused_trigger" | "ambiguous"; note: string }[];
+  suggestion: { description: string; triggers: string[] };
+}
+
+export interface IntentAnalysis {
+  requestId: string;
+  skill: string;
+  status: "pending" | "done" | "invalid" | "expired";
+  result: IntentResult | null;
+  readCalls: number;
+  totalCalls: number;
+  requestedAt: string;
+  completedAt: string | null;
+}
+
 export const api = {
   refresh: () => invoke<Status>("refresh"),
   getStatus: () => invoke<Status>("get_status"),
@@ -91,6 +112,9 @@ export const api = {
   requestJudgement: (names: string[]) => invoke<JudgeStart>("request_judgement", { names }),
   pollJudgements: () => invoke<Judgement[]>("poll_judgements"),
   cancelJudgement: (requestId: string) => invoke<void>("cancel_judgement", { requestId }),
+  installIntent: () => invoke<void>("install_intent"),
+  requestIntentAnalysis: (name: string) => invoke<JudgeStart>("request_intent_analysis", { name }),
+  pollIntentAnalyses: () => invoke<IntentAnalysis[]>("poll_intent_analyses"),
 };
 
 export const SOURCE_LABEL: Record<Source, string> = {

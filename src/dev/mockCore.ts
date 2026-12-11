@@ -19,7 +19,7 @@ let judged = false;
 
 const status = {
   claudeDirFound: true, claudeDir: "C:\\Users\\user\\.claude", lastIngest: iso(0), firstRecord: iso(70),
-  parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: ["C:\\Work\\app"], judgeInstalled: true, deepLinkRegistered: true,
+  parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: ["C:\\Work\\app"], judgeInstalled: true, intentInstalled: true, deepLinkRegistered: true,
 };
 const wait = <T,>(v: T) => new Promise<T>((r) => setTimeout(() => r(v), 150));
 
@@ -48,6 +48,12 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Pr
     case "request_judgement":
       judged = true;
       return wait({ requestId: "r1", command: "/skill-dashboard-judge r1", opened: true }) as Promise<T>;
+    case "poll_intent_analyses":
+      return wait([]) as Promise<T>;
+    case "request_intent_analysis":
+      return wait({ requestId: "i1", command: "/skill-dashboard-intent i1", opened: true }) as Promise<T>;
+    case "install_intent":
+      return wait(undefined) as Promise<T>;
     case "poll_judgements":
       return wait(
         judged

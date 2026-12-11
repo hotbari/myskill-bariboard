@@ -7,7 +7,16 @@ const archiveSkill = vi.fn();
 const restoreArchive = vi.fn();
 vi.mock("../api", async (original) => {
   const actual = await original<typeof import("../api")>();
-  return { ...actual, api: { ...actual.api, getReport: (s: string | null) => getReport(s), archiveSkill: (p: string) => archiveSkill(p), restoreArchive: (id: string) => restoreArchive(id) } };
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      getReport: (s: string | null) => getReport(s),
+      archiveSkill: (p: string) => archiveSkill(p),
+      restoreArchive: (id: string) => restoreArchive(id),
+      pollIntentAnalyses: async () => [],
+    },
+  };
 });
 
 import SkillList from "./SkillList";
@@ -15,7 +24,7 @@ import { ToastProvider } from "../ui/Toast";
 
 const status: Status = {
   claudeDirFound: true, claudeDir: "C:\\c", lastIngest: "2026-12-11T00:00:00.000Z", firstRecord: "2026-10-01T08:24:00.000Z",
-  parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: [], judgeInstalled: false, deepLinkRegistered: true,
+  parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: [], judgeInstalled: false, intentInstalled: true, deepLinkRegistered: true,
 };
 
 const report: SkillReport = {
@@ -199,4 +208,12 @@ test("a skill present in several places opens the detail to pick which one to ar
   expect(archiveSkill).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "C:\\b\\dup 보관" }));
   await vi.waitFor(() => expect(archiveSkill).toHaveBeenCalledWith("C:\\b\\dup"));
+});
+
+test("the detail panel includes the intent analysis section for the selected skill", async () => {
+  render(<SkillList status={status} version={0} onChanged={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "deep" }));
+  expect(await screen.findByRole("button", { name: "Claude Code로 분석 요청" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "상세 닫기" }));
+  expect(screen.queryByRole("button", { name: "Claude Code로 분석 요청" })).toBeNull();
 });

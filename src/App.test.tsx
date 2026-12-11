@@ -4,7 +4,7 @@ import type { Status } from "./api";
 
 const status: Status = {
   claudeDirFound: true, claudeDir: "C:\\c", lastIngest: null, firstRecord: null,
-  parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: [], judgeInstalled: false, deepLinkRegistered: true,
+  parseErrors: 0, ingestFailedFiles: 0, pluginsWarning: false, extraDirs: [], judgeInstalled: false, intentInstalled: true, deepLinkRegistered: true,
 };
 
 vi.mock("./api", async (original) => {
