@@ -100,9 +100,21 @@ pub fn restore_archive(state: State<'_, AppState>, id: String) -> Result<(), Str
     text(scanner::scan(&mut conn, &state.paths)).map(|_| ())
 }
 
+/// 공백을 자르고 빈 줄을 버린 뒤, 존재하는 폴더의 절대 경로가 아닌 첫 항목을 이름으로 짚어 거절한다.
+pub fn clean_extra_dirs(dirs: Vec<String>) -> Result<Vec<String>, String> {
+    let cleaned: Vec<String> = dirs.into_iter().map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect();
+    for d in &cleaned {
+        let p = std::path::Path::new(d);
+        if !p.is_absolute() || !p.is_dir() {
+            return Err(format!("존재하는 폴더의 전체 경로가 아닙니다: {d}"));
+        }
+    }
+    Ok(cleaned)
+}
+
 #[tauri::command(async)]
 pub fn set_extra_dirs(state: State<'_, AppState>, dirs: Vec<String>) -> Result<(), String> {
-    let cleaned: Vec<String> = dirs.into_iter().map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect();
+    let cleaned = clean_extra_dirs(dirs)?;
     let conn = state.db.lock().unwrap();
     text(db::set_setting(&conn, "extra_dirs", &serde_json::to_string(&cleaned).map_err(|e| e.to_string())?))
 }
@@ -189,5 +201,26 @@ mod tests {
         assert_eq!(report.rows.len(), 1);
         assert_eq!(report.rows[0].invoke_name, "build");
         assert_eq!(report.rows[0].calls_model, 1);
+    }
+
+    #[test]
+    fn clean_extra_dirs_accepts_existing_absolute_dirs_and_drops_blanks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_string_lossy().to_string();
+        let out = clean_extra_dirs(vec![format!("  {dir}  "), String::new(), "   ".to_string(), dir.clone()]).unwrap();
+        assert_eq!(out, vec![dir.clone(), dir]);
+    }
+
+    #[test]
+    fn clean_extra_dirs_rejects_relative_missing_and_file_paths_naming_the_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ok = tmp.path().to_string_lossy().to_string();
+        let file = tmp.path().join("a.txt");
+        fs::write(&file, "x").unwrap();
+        let missing = tmp.path().join("nope").to_string_lossy().to_string();
+        for bad in ["relative/dir".to_string(), missing, file.to_string_lossy().to_string()] {
+            let err = clean_extra_dirs(vec![ok.clone(), bad.clone()]).unwrap_err();
+            assert!(err.contains(&bad), "{err}");
+        }
     }
 }
