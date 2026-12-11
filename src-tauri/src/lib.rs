@@ -23,7 +23,6 @@ pub fn run() {
     let conn = db::open(&paths.db_file()).expect("데이터베이스를 열지 못했습니다");
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .manage(AppState { db: Mutex::new(conn), paths })
         .invoke_handler(tauri::generate_handler![
             commands::refresh,
