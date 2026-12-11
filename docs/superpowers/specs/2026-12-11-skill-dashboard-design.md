@@ -67,7 +67,7 @@ Rust 모듈 5개. 각 모듈은 SQLite 테이블과 Tauri 명령으로만 서로
 
 | 출처 | 경로 | 보관 가능 |
 |---|---|---|
-| 개인 | `~/.claude/skills/<이름>/SKILL.md` | 가능 |
+| 개인 | `~/.claude/skills/<이름>/SKILL.md`, `~/.claude/commands/**/*.md` (명령 파일은 하위 폴더를 `a:b`로 잇는다. 최종 리뷰에서 추가) | 가능 |
 | 계정 동기화 | `~/.claude/skills/synced/**/SKILL.md` | 불가 (계정에서 다시 내려옴) |
 | 프로젝트 | `<프로젝트>/.claude/skills/<이름>/SKILL.md`, `<프로젝트>/.claude/commands/*.md` | 가능 |
 | 플러그인 | `installed_plugins.json`의 각 설치 경로 아래 `skills/<이름>/SKILL.md` | 불가 (플러그인 단위로만 끌 수 있음) |
