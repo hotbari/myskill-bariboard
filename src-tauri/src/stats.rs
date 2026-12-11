@@ -109,11 +109,13 @@ pub fn report(conn: &Connection, since: Option<&str>) -> Result<SkillReport> {
     let mut index: HashMap<(String, String), usize> = HashMap::new();
     for (name, source, path, description, hash, has_frontmatter) in skills {
         let location = Location { path, archivable: source == "personal" || source == "project" };
-        match index.get(&(name.clone(), hash.clone())) {
+        // plugin skills merge by name alone (several installed versions differ in hash); the rest by (name, hash)
+        let key = if source == "plugin" { (name.clone(), "plugin".to_string()) } else { (name.clone(), format!("hash:{hash}")) };
+        match index.get(&key) {
             Some(&i) => rows[i].locations.push(location),
             None => {
                 let c = counts.get(&name);
-                index.insert((name.clone(), hash), rows.len());
+                index.insert(key, rows.len());
                 rows.push(SkillRow {
                     invoke_name: name,
                     source,
@@ -242,5 +244,39 @@ mod tests {
         assert!(builds[0].locations[0].archivable);
         assert!(!row(&r, "docx").locations[0].archivable);
         assert!(!row(&r, "p:x").locations[0].archivable);
+    }
+
+    #[test]
+    fn plugin_versions_of_same_skill_merge_into_one_row() {
+        let conn = db::open_in_memory().unwrap();
+        skill(&conn, "superpowers:brainstorming", "plugin", "/p/5.0.6/b/SKILL.md", "h1");
+        skill(&conn, "superpowers:brainstorming", "plugin", "/p/6.3.0/b/SKILL.md", "h2");
+        call(&conn, "1", "superpowers:brainstorming", "user", "2026-11-01T00:00:00.000Z");
+        call(&conn, "2", "superpowers:brainstorming", "model", "2026-11-02T00:00:00.000Z");
+        let r = report(&conn, None).unwrap();
+        assert_eq!(r.rows.len(), 1);
+        let b = &r.rows[0];
+        assert_eq!(b.source, "plugin");
+        assert_eq!(b.locations.len(), 2);
+        assert!(b.locations.iter().all(|l| !l.archivable));
+        assert_eq!((b.calls_user, b.calls_model), (1, 1));
+    }
+
+    #[test]
+    fn personal_and_project_same_name_different_hash_stay_separate() {
+        let conn = db::open_in_memory().unwrap();
+        skill(&conn, "x", "personal", "/a/x/SKILL.md", "h1");
+        skill(&conn, "x", "project", "/b/x/SKILL.md", "h2");
+        let r = report(&conn, None).unwrap();
+        assert_eq!(r.rows.len(), 2);
+    }
+
+    #[test]
+    fn plugin_and_personal_same_name_do_not_merge() {
+        let conn = db::open_in_memory().unwrap();
+        skill(&conn, "x", "plugin", "/a/x/SKILL.md", "h1");
+        skill(&conn, "x", "personal", "/b/x/SKILL.md", "h1");
+        let r = report(&conn, None).unwrap();
+        assert_eq!(r.rows.len(), 2);
     }
 }
