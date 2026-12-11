@@ -101,7 +101,7 @@ Expected: 키가 출력되고 종료 코드 0. 키가 없으면 사용자에게 
 ```powershell
 New-Item -ItemType Directory -Force "$env:APPDATA\SkillDashboard\workspace" | Out-Null
 $cwd = [uri]::EscapeDataString("$env:APPDATA\SkillDashboard\workspace")
-rundll32.exe url.dll,FileProtocolHandler "claude-cli://open?q=%2Fskill-dashboard-judge%20probe-1&cwd=$cwd"
+Start-Process "claude-cli://open?q=%2Fskill-dashboard-judge%20probe-1&cwd=$cwd"
 ```
 
 사용자에게 다음 세 가지를 눈으로 확인해 달라고 요청한다.
@@ -784,7 +784,7 @@ fn read_skill(path: &Path, fallback: &str, source: &'static str, prefix: Option<
         source,
         path: path.to_path_buf(),
         description: fm.description.unwrap_or_default(),
-        content_hash: format!("{:x}", Sha256::digest(&bytes)),
+        content_hash: Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect(),
         has_frontmatter,
         model_invocable: !fm.disable_model_invocation,
         user_invocable: fm.user_invocable.unwrap_or(true),
@@ -2527,9 +2527,11 @@ pub fn deep_link_registered() -> bool {
         .unwrap_or(false)
 }
 
+/// `rundll32 url.dll,FileProtocolHandler`는 이 PC에서 Claude Code를 열지 못했고 PowerShell `Start-Process`는 열었다 (Task 0).
+/// 주소는 모든 비영숫자를 `%XX`로 인코딩하므로 작은따옴표 안에 그대로 넣어도 안전하다.
 pub fn open_deep_link(url: &str) -> bool {
-    Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", url])
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Start-Process '{url}'")])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .is_ok()

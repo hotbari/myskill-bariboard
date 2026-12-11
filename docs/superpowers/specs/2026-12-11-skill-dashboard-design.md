@@ -193,3 +193,9 @@ Rust 모듈 5개. 각 모듈은 SQLite 테이블과 Tauri 명령으로만 서로
 2. 스킬 폴더를 옮긴 뒤 새 Claude Code 세션의 스킬 목록에서 빠지는지
 
 둘 중 하나라도 안 되면 구현을 멈추고 이 문서의 해당 절을 고친다.
+
+### 확인 결과 (2026-12-11, 이 PC)
+
+1. 딥링크: 통과. Claude Code가 터미널에서 열리고 작업 폴더가 `%APPDATA%\SkillDashboard\workspace`, 입력창에 `/skill-dashboard-judge probe-1`이 채워지며 자동 전송되지 않음. 등록된 핸들러는 `claude.exe --handle-uri "%1"`.
+   - 프로그램에서 주소를 여는 방법은 PowerShell `Start-Process '<주소>'`로 한다. `rundll32.exe url.dll,FileProtocolHandler`는 같은 주소로 시도했을 때 Claude Code가 열리지 않았다.
+2. 폴더 이동: 통과. 시험용 스킬이 `/zz-sd` 자동완성에 보였고, 폴더를 `~/.claude/skills` 밖으로 옮긴 뒤 새 세션에서는 보이지 않음.
