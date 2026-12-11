@@ -5,13 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:mock": "vite --mode mock",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans-kr": "5.3.1",
+    "@fontsource/jetbrains-mono": "5.3.1",
     "@tauri-apps/api": "2.12.5",
+    "lucide-react": "1.81.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

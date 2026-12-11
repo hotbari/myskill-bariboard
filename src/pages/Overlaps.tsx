@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { Check, ChevronDown, ChevronRight, Layers } from "lucide-react";
 import { api, WHY_NOT, type Judgement, type OverlapGroup, type SkillReport, type Status, type Verdict } from "../api";
+import { useToast } from "../ui/Toast";
 
 const VERDICT_LABEL: Record<Verdict, string> = { keep: "유지", archive: "보관 권고", merge: "통합 권고" };
 const STATUS_LABEL: Record<Judgement["status"], string> = { pending: "대기 중", done: "완료", invalid: "형식 오류" };
@@ -10,7 +12,24 @@ interface Props {
   onChanged: () => void;
 }
 
+const STEPS = ["요청 보냄", "Claude Code에서 Enter", "결과 확인"];
+
+function Steps({ stage }: { stage: 1 | 2 | 3 }) {
+  return (
+    <ol className="steps" aria-label="판단 진행 단계">
+      {STEPS.map((label, i) => (
+        <li key={label} className={i + 1 < stage ? "done" : i + 1 === stage ? "now" : ""} aria-current={i + 1 === stage ? "step" : undefined}>
+          <span className="dot">{i + 1 < stage ? <Check size={12} aria-hidden="true" /> : i + 1}</span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export default function Overlaps({ status, version, onChanged }: Props) {
+  const toast = useToast();
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [groups, setGroups] = useState<OverlapGroup[]>([]);
   const [report, setReport] = useState<SkillReport | null>(null);
   const [judgements, setJudgements] = useState<Judgement[]>([]);
@@ -87,14 +106,36 @@ export default function Overlaps({ status, version, onChanged }: Props) {
     }
   }
 
-  async function archive(path: string) {
+  async function archive(name: string, path: string) {
     setError("");
     try {
-      await api.archiveSkill(path);
+      const id = await api.archiveSkill(path);
       onChanged();
+      toast.show(`${name}을(를) 보관했습니다.`, {
+        action: {
+          label: "실행 취소",
+          run: async () => {
+            try {
+              await api.restoreArchive(id);
+              onChanged();
+            } catch (e) {
+              toast.show(`되돌리지 못했습니다: ${String(e)}`, { kind: "error" });
+            }
+          },
+        },
+      });
     } catch (e) {
+      toast.show(`보관하지 못했습니다: ${String(e)}`, { kind: "error" });
       setError(String(e));
     }
+  }
+
+  function toggle(key: string) {
+    setCollapsed((c) => {
+      const n = new Set(c);
+      if (!n.delete(key)) n.add(key);
+      return n;
+    });
   }
 
   async function cancel(requestId: string) {
@@ -112,6 +153,10 @@ export default function Overlaps({ status, version, onChanged }: Props) {
 
   return (
     <section>
+      <div className="page-head">
+        <h2>겹침 묶음</h2>
+        <span className="note">묶음 {groups.length}개</span>
+      </div>
       {error && <p className="error">{error}</p>}
       {consentFor && (
         <div className="panel">
@@ -136,12 +181,23 @@ export default function Overlaps({ status, version, onChanged }: Props) {
           {copyFailed && <p className="error">복사하지 못했습니다. 위 명령을 직접 선택해 복사하세요.</p>}
         </div>
       )}
-      {groups.length === 0 && <p>설명이 겹치는 스킬 묶음이 없습니다.</p>}
+      {groups.length === 0 && (
+        <div className="empty">
+          <Layers size={28} aria-hidden="true" />
+          <strong>설명이 겹치는 스킬 묶음이 없습니다</strong>
+          <span>스킬 설명이 비슷한 것끼리 묶어서 여기에 보여 줍니다.</span>
+        </div>
+      )}
       {groups.map((g) => {
         const j = latestFor(g.members);
+        const gkey = g.members.join("|");
+        const open = !collapsed.has(gkey);
         return (
-          <article key={g.members.join("|")} className="group">
+          <article key={gkey} className="group">
             <header>
+              <button className="btn-icon" aria-expanded={open} aria-label={`${g.members.join(", ")} 묶음 ${open ? "접기" : "펼치기"}`} onClick={() => toggle(gkey)}>
+                {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+              </button>
               <strong>유사도 {Math.round(g.maxSimilarity * 100)}%</strong>
               <button disabled={j?.status === "pending"} onClick={() => ask(g.members)}>
                 Claude Code로 판단 요청
@@ -149,6 +205,8 @@ export default function Overlaps({ status, version, onChanged }: Props) {
               {j && <span className="badge">{STATUS_LABEL[j.status]}</span>}
               {j?.status === "pending" && <button onClick={() => cancel(j.requestId)}>요청 취소</button>}
             </header>
+            {!open && <p className="note">{g.members.join(" · ")}</p>}
+            {open && j && <Steps stage={j.status === "pending" ? 2 : 3} />}
             {j?.status === "pending" && <p className="note">열린 Claude Code 창에서 Enter를 누르면 판단이 시작됩니다.</p>}
             {j?.status === "invalid" && (
               <p className="error">
@@ -156,7 +214,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
               </p>
             )}
             {j?.result && <p>{j.result.summary}</p>}
-            <div className="members">
+            {open && <div className="members">
               {g.members.map((name) => {
                 const verdict = j?.result?.skills.find((s) => s.name === name);
                 return (
@@ -169,7 +227,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
                         {r.locations.map((l) => (
                           <div key={l.path} className="location">
                             <code title={l.path}>{l.path}</code>
-                            <button disabled={!l.archivable} onClick={() => archive(l.path)}>
+                            <button disabled={!l.archivable} onClick={() => archive(name, l.path)}>
                               보관
                             </button>
                             {!l.archivable && WHY_NOT[r.source] && <span className="note">{WHY_NOT[r.source]}</span>}
@@ -185,7 +243,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
                   </div>
                 );
               })}
-            </div>
+            </div>}
           </article>
         );
       })}

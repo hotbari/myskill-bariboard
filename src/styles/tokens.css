@@ -1,0 +1,83 @@
+/* 값은 docs/design/design-system.md 와 같아야 한다. */
+:root {
+  color-scheme: light;
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --border: #cbd5e1;
+  --border-control: #64748b;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --accent: #15803d;
+  --on-accent: #ffffff;
+  --accent-soft: #dcfce7;
+  --danger: #b91c1c;
+  --danger-soft: #fee2e2;
+  --warn: #92400e;
+  --warn-soft: #fef3c7;
+  --info: #1d4ed8;
+  --info-soft: #dbeafe;
+  --shadow-float: 0 8px 24px rgb(15 23 42 / 0.14);
+
+  --font-sans: "IBM Plex Sans KR", "Malgun Gothic", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", Consolas, "Malgun Gothic", monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-pill: 999px;
+
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-out: 150ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --surface: #1b2336;
+  --surface-2: #272f42;
+  --border: #475569;
+  --border-control: #7c8ba1;
+  --text: #f8fafc;
+  --text-muted: #94a3b8;
+  --accent: #22c55e;
+  --on-accent: #0f172a;
+  --accent-soft: #14391f;
+  --danger: #f87171;
+  --danger-soft: #451a1a;
+  --warn: #fbbf24;
+  --warn-soft: #3b2a07;
+  --info: #60a5fa;
+  --info-soft: #172554;
+  --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0f172a;
+    --surface: #1b2336;
+    --surface-2: #272f42;
+    --border: #475569;
+    --border-control: #7c8ba1;
+    --text: #f8fafc;
+    --text-muted: #94a3b8;
+    --accent: #22c55e;
+    --on-accent: #0f172a;
+    --accent-soft: #14391f;
+    --danger: #f87171;
+    --danger-soft: #451a1a;
+    --warn: #fbbf24;
+    --warn-soft: #3b2a07;
+    --info: #60a5fa;
+    --info-soft: #172554;
+    --shadow-float: 0 8px 24px rgb(0 0 0 / 0.5);
+  }
+}

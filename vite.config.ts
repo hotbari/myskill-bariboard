@@ -5,8 +5,10 @@ import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
-export default defineConfig(() => ({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
+  // 개발 전용 가짜 데이터: pnpm dev:mock (mode=mock) 일 때만 Tauri 호출을 대체한다.
+  resolve: mode === "mock" ? { alias: { "@tauri-apps/api/core": "/src/dev/mockCore.ts" } } : {},
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
