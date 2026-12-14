@@ -133,7 +133,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
   return (
     <section>
       <div className="page-head">
-        <h2>겹침 묶음</h2>
+        <h2>유사 스킬 그룹</h2>
         <span className="note">묶음 {groups.length}개</span>
       </div>
       {error && <p className="error">{error}</p>}
@@ -180,7 +180,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
                 </span>
                 <span className="tile-tags">
                   {g.members.slice(0, 4).map((m) => (
-                    <span key={m} className="tag">
+                    <span key={m} className="tag" title={m}>
                       {m}
                     </span>
                   ))}
@@ -198,7 +198,7 @@ export default function Overlaps({ status, version, onChanged }: Props) {
           <>
             <div className="crumbs">
               <button className="crumb" onClick={() => setOpenKey(null)}>
-                겹침 묶음
+                유사 스킬 그룹
               </button>
               <span aria-hidden="true">/</span>
               <span aria-current="page">

@@ -58,8 +58,8 @@ test("choosing a board item changes the screen and closes the menu", async () =>
   const { container } = render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "메뉴 열기" }));
   const board = container.querySelector(".board") as HTMLElement;
-  const item = Array.from(board.querySelectorAll("button")).find((b) => b.textContent?.includes("겹침 묶음"))!;
+  const item = Array.from(board.querySelectorAll("button")).find((b) => b.textContent?.includes("유사 스킬 그룹"))!;
   fireEvent.click(item);
   expect(app(container).dataset.menu).toBe("closed");
-  expect(await screen.findByRole("heading", { name: "겹침 묶음" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { name: "유사 스킬 그룹" })).toBeTruthy();
 });

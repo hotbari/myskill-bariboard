@@ -56,7 +56,7 @@ export default function ArchivePage({ version, onChanged }: Props) {
         <div className="empty">
           <Mascot mood="sleepy" size={56} />
           <strong>보관한 스킬이 없습니다</strong>
-          <span>스킬 목록이나 겹침 묶음에서 쓰지 않는 스킬을 보관할 수 있습니다.</span>
+          <span>스킬 목록이나 유사 스킬 그룹에서 쓰지 않는 스킬을 보관할 수 있습니다.</span>
         </div>
       )}
       {entries && count > 0 && (

@@ -298,6 +298,7 @@ code {
 }
 .page-head h2 {
   margin-right: auto;
+  font-size: 1.5rem;
 }
 
 /* ---------- 버튼 ---------- */
@@ -798,10 +799,11 @@ input[type="checkbox"] {
 /* ---------- 겹침 묶음: 카드 격자와 상세 ---------- */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: var(--space-3);
 }
 .tile {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -832,8 +834,13 @@ input[type="checkbox"] {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+  min-width: 0;
 }
 .tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 0 var(--space-2);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-pill);

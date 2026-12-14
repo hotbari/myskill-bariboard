@@ -12,7 +12,7 @@ import { useTheme, type ThemeChoice } from "./ui/theme";
 type Tab = "skills" | "overlaps" | "archive" | "status";
 const TABS: [Tab, string, typeof IconList][] = [
   ["skills", "스킬 목록", IconList],
-  ["overlaps", "겹침 묶음", IconLayers],
+  ["overlaps", "유사 스킬 그룹", IconLayers],
   ["archive", "보관함", IconArchive],
   ["status", "상태·설정", IconSliders],
 ];
