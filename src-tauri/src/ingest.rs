@@ -129,6 +129,9 @@ fn process_line(conn: &Connection, line: &[u8], workspace: &Path, ctx: &mut File
         if let (Some(body), Some(uuid)) = (body, head.uuid.as_deref()) {
             if let Some(name) = command_name(&body) {
                 ctx.added += insert(conn, &name, ts, session, cwd, "user", uuid)?;
+                if head.is_sidechain != Some(true) {
+                    artifacts::note_known_skill(conn, session, &name, ts)?;
+                }
             }
         }
     }
@@ -182,6 +185,7 @@ pub fn ingest(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     let workspace = paths.workspace_dir();
     let tx = conn.transaction()?;
     // 결과물 수집이 생기기 전에 끝까지 읽은 파일을 한 번 처음부터 다시 읽는다. 낡은 "현재 스킬"도 함께 비운다.
+    let first_run = db::get_setting(&tx, "last_ingest")?.is_none();
     if db::get_setting(&tx, "artifacts_backfill_done")?.is_none() {
         tx.execute("DELETE FROM ingest_files", [])?;
         tx.execute("DELETE FROM artifact_state", [])?;
@@ -198,7 +202,12 @@ pub fn ingest(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     }
     db::set_setting(&tx, "ingest_failed_files", &failed.to_string())?;
     db::set_setting(&tx, "last_ingest", &db::now_iso())?;
-    db::set_setting(&tx, "artifacts_backfill_done", "1")?;
+    // 사용자가 슬래시로 부른 스킬은 스킬 목록(스캔 결과)으로 판별한다. 앱을 처음 여는 새로 고침은 스캔보다 먼저라 목록이 비어 있으므로,
+    // 그때는 백필을 끝난 것으로 치지 않고 다음 새로 고침에서 다시 읽는다(스킬이 하나도 없는 사용자도 두 번째에는 끝난다).
+    let skills_known: i64 = tx.query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))?;
+    if !(first_run && skills_known == 0) {
+        db::set_setting(&tx, "artifacts_backfill_done", "1")?;
+    }
     tx.commit()?;
     Ok(added)
 }
@@ -368,6 +377,7 @@ mod tests {
         let text = format!("{}\n{}\n", model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj"), write_line("w1", "C:\\proj\\x.md", "2026-12-01T10:05:00.000Z"));
         project_with(&paths, &text);
         let mut conn = db::open_in_memory().unwrap();
+        add_skill(&conn, "a"); // 스캔이 이미 끝난 기존 사용자
 
         // 이전 버전이 이미 이 파일을 끝까지 읽은 상태를 만든다(결과물 수집 기능이 없던 때).
         let file = paths.claude_dir.join("projects").join("C--proj").join("s1.jsonl");
@@ -387,6 +397,81 @@ mod tests {
         conn.execute("DELETE FROM artifact_events", []).unwrap();
         ingest(&mut conn, &paths).unwrap();
         assert!(artifact_rows(&conn).is_empty());
+    }
+
+    fn add_skill(conn: &rusqlite::Connection, name: &str) {
+        conn.execute(
+            "INSERT INTO skills(invoke_name,source,path,description,content_hash,has_frontmatter,model_invocable,user_invocable)
+             VALUES(?1,'personal',?2,'d','h',1,1,1)",
+            params![name, format!("C:\\s\\{name}\\SKILL.md")],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_slash_command_for_a_known_skill_becomes_the_current_skill() {
+        let (_t, file, ws, conn) = setup();
+        add_skill(&conn, "deep");
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n{}\n",
+                model_call("k1", "brainstorming", "2026-12-01T10:00:00.000Z", "C:\\proj"),
+                user_call("u1", "/deep", "2026-12-01T10:20:00.000Z"),
+                write_line("w1", "C:\\proj\\보고서.md", "2026-12-01T10:30:00.000Z"),
+            ),
+        );
+        ingest_file(&conn, &file, &ws).unwrap();
+        assert_eq!(artifact_rows(&conn), vec![("deep".into(), "write".into(), "C:\\proj\\보고서.md".into())]);
+    }
+
+    #[test]
+    fn built_in_commands_do_not_replace_the_current_skill() {
+        let (_t, file, ws, conn) = setup();
+        add_skill(&conn, "deep");
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n{}\n",
+                model_call("k1", "brainstorming", "2026-12-01T10:00:00.000Z", "C:\\proj"),
+                user_call("u1", "/model", "2026-12-01T10:20:00.000Z"),
+                write_line("w1", "C:\\proj\\x.md", "2026-12-01T10:30:00.000Z"),
+            ),
+        );
+        ingest_file(&conn, &file, &ws).unwrap();
+        assert_eq!(artifact_rows(&conn), vec![("brainstorming".into(), "write".into(), "C:\\proj\\x.md".into())]);
+    }
+
+    #[test]
+    fn backfill_waits_until_skills_are_known() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { claude_dir: tmp.path().join(".claude"), data_dir: tmp.path().join("data") };
+        let text = format!("{}\n{}\n", user_call("u1", "/deep", "2026-12-01T10:00:00.000Z"), write_line("w1", "C:\\proj\\x.md", "2026-12-01T10:05:00.000Z"));
+        project_with(&paths, &text);
+        let mut conn = db::open_in_memory().unwrap();
+
+        // 첫 새로 고침: 스킬 목록이 아직 비어 있어 슬래시 호출을 판별할 수 없다. 백필을 끝난 것으로 치지 않는다.
+        ingest(&mut conn, &paths).unwrap();
+        assert!(artifact_rows(&conn).is_empty());
+        assert_eq!(db::get_setting(&conn, "artifacts_backfill_done").unwrap(), None);
+
+        // 스캔으로 스킬이 채워진 뒤의 새로 고침에서 전체를 다시 읽는다.
+        add_skill(&conn, "deep");
+        ingest(&mut conn, &paths).unwrap();
+        assert_eq!(artifact_rows(&conn), vec![("deep".into(), "write".into(), "C:\\proj\\x.md".into())]);
+        assert_eq!(db::get_setting(&conn, "artifacts_backfill_done").unwrap().as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_user_without_any_skills_is_not_reread_forever() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { claude_dir: tmp.path().join(".claude"), data_dir: tmp.path().join("data") };
+        project_with(&paths, &format!("{}\n", model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj")));
+        let mut conn = db::open_in_memory().unwrap();
+        ingest(&mut conn, &paths).unwrap();
+        assert_eq!(db::get_setting(&conn, "artifacts_backfill_done").unwrap(), None);
+        ingest(&mut conn, &paths).unwrap();
+        assert_eq!(db::get_setting(&conn, "artifacts_backfill_done").unwrap().as_deref(), Some("1"));
     }
 
     #[test]

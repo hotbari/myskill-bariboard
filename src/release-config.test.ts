@@ -79,6 +79,8 @@ test("EULA names the provider, the vendor disclaimer, and the data it touches", 
 test("EULA discloses that written file paths are stored and contents are not", () => {
   expect(eula).toContain("쓰거나 고친 파일의 경로");
   expect(eula).toContain("파일 내용은 저장하지 않습니다");
+  // 기존 "다만 … 분석 결과는 저장되며" 문장이 대화 내용과 대비되도록, 사이에 새 문장을 끼우지 않는다.
+  expect(eula).toContain("대화 내용은 이 데이터베이스에 저장하지 않습니다. 다만 사용자가 분석을 요청해");
 });
 
 test("EULA describes what the app reads, what it stores and when files are removed accurately", () => {

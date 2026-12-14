@@ -204,8 +204,15 @@ pub fn list_artifacts(state: State<'_, AppState>) -> Result<Vec<artifacts::Artif
 
 #[tauri::command(async)]
 pub fn reveal_artifact(state: State<'_, AppState>, path: String) -> Result<(), String> {
-    let conn = state.db.lock().unwrap();
-    text(artifacts::reveal(&conn, &path))
+    // 잠금 안에서는 기록 여부만 보고, 파일 시스템 확인과 탐색기 실행은 잠금을 놓은 뒤에 한다(연결이 끊긴 네트워크 경로 대비).
+    let recorded = {
+        let conn = state.db.lock().unwrap();
+        text(artifacts::is_recorded(&conn, &path))?
+    };
+    if !recorded {
+        return Err("기록에 없는 경로입니다".to_string());
+    }
+    text(artifacts::reveal(&path))
 }
 
 #[cfg(test)]

@@ -45,6 +45,15 @@ pub fn note_skill(conn: &Connection, session: &str, name: &str, ts: &str) -> Res
     Ok(())
 }
 
+/// 사용자가 슬래시로 부른 이름이 스킬 목록에 있을 때만 현재 스킬로 삼는다(`/model` 같은 내장 명령은 무시).
+pub fn note_known_skill(conn: &Connection, session: &str, name: &str, ts: &str) -> Result<()> {
+    let known: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM skills WHERE invoke_name=?1)", [name], |r| r.get(0))?;
+    if known {
+        note_skill(conn, session, name, ts)?;
+    }
+    Ok(())
+}
+
 /// 쓰기 한 건을 규칙에 따라 현재 스킬에 붙여 저장한다. 저장했으면 1, 아니면 0.
 pub fn record_write(conn: &Connection, kind: &str, path: &str, ts: &str, session: &str, cwd: &str, source_id: &str) -> Result<usize> {
     if (kind != "write" && kind != "edit") || ts.is_empty() || session.is_empty() || is_excluded_path(path) {
@@ -119,12 +128,13 @@ pub fn reveal_arg(path: &str, is_file: bool) -> String {
     if is_file { format!("/select,\"{p}\"") } else { format!("\"{p}\"") }
 }
 
-/// 기록된 경로만 연다. 파일이 있으면 탐색기에서 선택한 상태로, 없으면 상위 폴더를 연다.
-pub fn reveal(conn: &Connection, path: &str) -> Result<()> {
-    let known: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM artifact_events WHERE path=?1)", [path], |r| r.get(0))?;
-    if !known {
-        bail!("기록에 없는 경로입니다");
-    }
+/// 이 경로가 결과물로 기록된 것인지(DB 조회만 한다. 잠금을 짧게 쥐도록 파일 시스템은 건드리지 않는다).
+pub fn is_recorded(conn: &Connection, path: &str) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM artifact_events WHERE path=?1)", [path], |r| r.get(0))?)
+}
+
+/// 탐색기에서 연다. 파일이 있으면 선택한 상태로, 없으면 상위 폴더를 연다. 기록된 경로인지는 호출한 쪽이 `is_recorded`로 먼저 확인한다.
+pub fn reveal(path: &str) -> Result<()> {
     let p = Path::new(path);
     let arg = if p.is_file() {
         reveal_arg(path, true)
@@ -297,9 +307,19 @@ mod tests {
     }
 
     #[test]
-    fn reveal_refuses_paths_that_were_never_recorded() {
+    fn only_recorded_paths_are_recognised() {
         let conn = db::open_in_memory().unwrap();
-        let err = reveal(&conn, "C:\\Windows\\System32\\cmd.exe").unwrap_err();
-        assert!(err.to_string().contains("기록에 없는"), "{err}");
+        put(&conn, "a", "write", "C:\\p\\x.md", "2026-12-01T10:00:00.000Z", "1");
+        assert!(is_recorded(&conn, "C:\\p\\x.md").unwrap());
+        assert!(!is_recorded(&conn, "C:\\Windows\\System32\\cmd.exe").unwrap());
+    }
+
+    #[test]
+    fn reveal_needs_no_database_and_reports_when_neither_file_nor_folder_exists() {
+        // 파일 시스템 확인은 DB 잠금 밖에서 하므로 reveal은 연결을 받지 않는다.
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("없는 폴더").join("x.md");
+        let err = reveal(&missing.to_string_lossy()).unwrap_err();
+        assert!(err.to_string().contains("모두 없습니다"), "{err}");
     }
 }
