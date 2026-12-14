@@ -17,7 +17,7 @@
 - 사용권은 `docs/legal/EULA.ko.txt`(한국어), `bundle.licenseFile`로 설치 동의 화면에 표시, 설치 언어 `bundle.windows.nsis.languages = ["Korean"]`.
 - 사용권의 문의처는 사용자가 정해야 하는 값이다. 값이 정해지기 전에는 파일에 정확히 `(문의처 입력 필요)` 문자열을 남기고, `pnpm check:release`가 이 문자열이 있으면 실패해야 한다(배포 차단 장치). 임의의 메일 주소를 만들어 넣지 않는다.
 - 사용권은 "현재 이 앱은 사용자 PC 밖으로 데이터를 보내지 않는다"로 쓴다(새 버전 알림은 별도 스펙에서 갱신).
-- CSP: 운영 값은 `default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'`. 개발용 `devCsp`는 개발 서버(`http://localhost:1420`, `ws://localhost:1420`)와 Vite 개발에 필요한 인라인 허용만 더한다. 인라인 스타일을 없애는 리팩터링은 하지 않는다.
+- CSP: 운영 값은 `default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'`. 개발용 `devCsp`는 개발 서버(`http://localhost:1420`, `ws://localhost:1420`)와 Vite 개발에 필요한 인라인 허용만 더한다. 인라인 스타일을 없애는 리팩터링은 하지 않는다.
 - 설치 파일(`pnpm tauri build`)은 만들지 않는다. 푸시하지 않는다. 구현은 새 브랜치 `feat/release-prep-hygiene`에서 한다(`main`에 직접 커밋하지 않는다).
 - 커밋 메시지 끝에 `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` 한 줄을 넣는다. 커밋 작성자는 기존 git 설정(noreply 주소)을 그대로 쓴다.
 - 화면 문구는 한국어, 존댓말("~합니다"). 비유·은유를 쓰지 않는다.
@@ -151,7 +151,7 @@ test("production CSP allows only bundled resources and Tauri IPC", () => {
   expect(d["script-src"]).toEqual(["'self'"]);
   expect(d["style-src"]).toEqual(["'self'"]);
   expect(d["style-src-attr"]).toEqual(["'unsafe-inline'"]);
-  expect(d["font-src"]).toEqual(["'self'"]);
+  expect(d["font-src"]).toEqual(["'self'", "data:"]);
   expect(d["img-src"]).toEqual(["'self'", "data:"]);
   expect(d["connect-src"]).toEqual(["ipc:", "http://ipc.localhost"]);
   expect(d["object-src"]).toEqual(["'none'"]);
@@ -179,8 +179,8 @@ Expected: 새 시험 2개 FAIL(`csp`가 null이라 `directives`가 오류).
 
 ```json
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'",
-      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; object-src 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; object-src 'none'; base-uri 'none'"
     }
 ```
 

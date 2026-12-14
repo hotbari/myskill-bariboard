@@ -40,7 +40,8 @@ test("production CSP allows only bundled resources and Tauri IPC", () => {
   expect(d["script-src"]).toEqual(["'self'"]);
   expect(d["style-src"]).toEqual(["'self'"]);
   expect(d["style-src-attr"]).toEqual(["'unsafe-inline'"]);
-  expect(d["font-src"]).toEqual(["'self'"]);
+  // Vite가 작은 글꼴 조각(woff2)을 CSS 안에 data: 주소로 넣기 때문에 font-src 에 data: 가 필요하다.
+  expect(d["font-src"]).toEqual(["'self'", "data:"]);
   expect(d["img-src"]).toEqual(["'self'", "data:"]);
   expect(d["connect-src"]).toEqual(["ipc:", "http://ipc.localhost"]);
   expect(d["object-src"]).toEqual(["'none'"]);
@@ -52,6 +53,7 @@ test("dev CSP exists and only widens for the dev server", () => {
   const csp: string = conf.app.security.devCsp;
   const d = directives(csp);
   expect(d["connect-src"]).toEqual(expect.arrayContaining(["ipc:", "http://ipc.localhost", "http://localhost:1420", "ws://localhost:1420"]));
+  expect(d["font-src"]).toEqual(["'self'", "data:"]);
   expect(d["object-src"]).toEqual(["'none'"]);
   expect(csp).not.toContain("*");
 });

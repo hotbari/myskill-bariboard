@@ -43,7 +43,7 @@ Skill Dashboard(Tauri 2, Windows 설치 파일 NSIS)를 판매 가능한 상태�
 
 ### 4.1 CSP
 
-- `app.security.csp`를 다음 방향으로 설정한다(최종 문자열은 구현 단계에서 실제 창으로 확정): `default-src 'self'`, `script-src 'self'`, `style-src 'self'`, `style-src-attr 'unsafe-inline'`(React 인라인 스타일 5곳 때문), `font-src 'self'`, `img-src 'self' data:`, `connect-src`는 Tauri 내부 통신(`ipc:`, `http://ipc.localhost`)만, `object-src 'none'`, `base-uri 'none'`.
+- `app.security.csp`를 다음 방향으로 설정한다(최종 문자열은 구현 단계에서 실제 창으로 확정): `default-src 'self'`, `script-src 'self'`, `style-src 'self'`, `style-src-attr 'unsafe-inline'`(React 인라인 스타일 5곳 때문), `font-src 'self' data:`(Vite가 작은 글꼴 조각을 CSS 안에 data: 주소로 넣기 때문. 구현 단계의 실제 번들 검증에서 확인함), `img-src 'self' data:`, `connect-src`는 Tauri 내부 통신(`ipc:`, `http://ipc.localhost`)만, `object-src 'none'`, `base-uri 'none'`.
 - `app.security.devCsp`에는 위 정책에 개발 서버(`http://localhost:1420`, 핫 리로드 웹소켓)만 더한다.
 - Tauri가 빌드 때 CSP에 번들 스크립트·스타일의 해시나 nonce를 자동으로 더하는 동작(스키마에 `dangerousDisableAssetCspModification`이 있음)은 기본값 그대로 둔다.
 - 새 버전 알림(하위 작업 4)이 화면에서 직접 외부에 접속하지 않고 Rust 쪽에서 요청하면 `connect-src`는 이 상태를 유지한다. 그 결정은 하위 작업 4의 스펙에서 한다.
