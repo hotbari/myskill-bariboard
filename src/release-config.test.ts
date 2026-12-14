@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import tauriConfRaw from "../src-tauri/tauri.conf.json?raw";
 import cargoToml from "../src-tauri/Cargo.toml?raw";
+import eula from "../docs/legal/EULA.ko.txt?raw";
 
 const conf = JSON.parse(tauriConfRaw);
 
@@ -56,4 +57,19 @@ test("dev CSP exists and only widens for the dev server", () => {
   expect(d["font-src"]).toEqual(["'self'", "data:"]);
   expect(d["object-src"]).toEqual(["'none'"]);
   expect(csp).not.toContain("*");
+});
+
+test("installer shows the EULA in Korean", () => {
+  expect(conf.bundle.licenseFile).toBe("../docs/legal/EULA.ko.txt");
+  expect(conf.bundle.windows.nsis.languages).toEqual(["Korean"]);
+});
+
+test("EULA names the provider, the vendor disclaimer, and the data it touches", () => {
+  expect(eula).toContain("제공자: bari");
+  expect(eula).toContain("문의처:");
+  expect(eula).toContain("Anthropic");
+  expect(eula).toContain("보증");
+  expect(eula).toContain("세션 기록");
+  expect(eula).toContain("요청 파일");
+  expect(eula.length).toBeGreaterThan(1500);
 });
