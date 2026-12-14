@@ -19,3 +19,39 @@ test("product name and identifier are unchanged and avoid vendor names", () => {
   expect(conf.identifier).toBe("com.skilldashboard.desktop");
   expect(conf.productName).not.toMatch(/claude|anthropic/i);
 });
+
+function directives(csp: string): Record<string, string[]> {
+  return Object.fromEntries(
+    csp
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => {
+        const [name, ...values] = s.split(/\s+/);
+        return [name, values];
+      }),
+  );
+}
+
+test("production CSP allows only bundled resources and Tauri IPC", () => {
+  const csp: string = conf.app.security.csp;
+  const d = directives(csp);
+  expect(d["default-src"]).toEqual(["'self'"]);
+  expect(d["script-src"]).toEqual(["'self'"]);
+  expect(d["style-src"]).toEqual(["'self'"]);
+  expect(d["style-src-attr"]).toEqual(["'unsafe-inline'"]);
+  expect(d["font-src"]).toEqual(["'self'"]);
+  expect(d["img-src"]).toEqual(["'self'", "data:"]);
+  expect(d["connect-src"]).toEqual(["ipc:", "http://ipc.localhost"]);
+  expect(d["object-src"]).toEqual(["'none'"]);
+  expect(d["base-uri"]).toEqual(["'none'"]);
+  expect(csp).not.toContain("*");
+});
+
+test("dev CSP exists and only widens for the dev server", () => {
+  const csp: string = conf.app.security.devCsp;
+  const d = directives(csp);
+  expect(d["connect-src"]).toEqual(expect.arrayContaining(["ipc:", "http://ipc.localhost", "http://localhost:1420", "ws://localhost:1420"]));
+  expect(d["object-src"]).toEqual(["'none'"]);
+  expect(csp).not.toContain("*");
+});
