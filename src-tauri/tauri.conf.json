@@ -33,7 +33,9 @@
     "resources": ["resources/THIRD_PARTY_NOTICES.txt"],
     "windows": {
       "nsis": {
-        "languages": ["Korean"]
+        "languages": ["Korean"],
+        "headerImage": "../branding/installer-header.bmp",
+        "sidebarImage": "../branding/installer-sidebar.bmp"
       }
     },
     "icon": [
