@@ -1,8 +1,8 @@
 [package]
 name = "skill-dashboard"
 version = "0.1.0"
-description = "Skill Dashboard"
-authors = ["Skill Dashboard"]
+description = "Claude Code 스킬 사용 현황 대시보드"
+authors = ["bari"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
