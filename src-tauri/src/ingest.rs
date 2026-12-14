@@ -1,3 +1,4 @@
+use crate::artifacts;
 use crate::db;
 use crate::paths::{Paths, INTENT_SKILL, JUDGE_SKILL};
 use anyhow::Result;
@@ -20,6 +21,8 @@ struct Head {
     uuid: Option<String>,
     #[serde(rename = "isMeta")]
     is_meta: Option<bool>,
+    #[serde(rename = "isSidechain")]
+    is_sidechain: Option<bool>,
 }
 
 #[derive(Default)]
@@ -85,16 +88,32 @@ fn process_line(conn: &Connection, line: &[u8], workspace: &Path, ctx: &mut File
     let ts = head.timestamp.as_deref().unwrap_or("");
     let session = head.session_id.as_deref().unwrap_or("");
 
-    if kind == "assistant" && text.contains("\"Skill\"") {
+    if kind == "assistant" && (text.contains("\"Skill\"") || text.contains("\"name\":\"Write\"") || text.contains("\"name\":\"Edit\"")) {
         let Ok(v) = serde_json::from_str::<Value>(text) else {
             ctx.errors += 1;
             return Ok(());
         };
+        let main_thread = head.is_sidechain != Some(true);
         for item in v["message"]["content"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
-            if item["type"] == "tool_use" && item["name"] == "Skill" {
-                if let (Some(id), Some(skill)) = (item["id"].as_str(), item["input"]["skill"].as_str()) {
-                    ctx.added += insert(conn, skill, ts, session, cwd, "model", id)?;
+            if item["type"] != "tool_use" {
+                continue;
+            }
+            let Some(id) = item["id"].as_str() else { continue };
+            match item["name"].as_str() {
+                Some("Skill") => {
+                    if let Some(skill) = item["input"]["skill"].as_str() {
+                        ctx.added += insert(conn, skill, ts, session, cwd, "model", id)?;
+                        if main_thread {
+                            artifacts::note_skill(conn, session, skill, ts)?;
+                        }
+                    }
                 }
+                Some(tool @ ("Write" | "Edit")) if main_thread => {
+                    if let Some(path) = item["input"]["file_path"].as_str() {
+                        artifacts::record_write(conn, &tool.to_lowercase(), path, ts, session, cwd, id)?;
+                    }
+                }
+                _ => {}
             }
         }
     } else if kind == "user" && head.is_meta != Some(true) && text.contains("<command-name>") {
@@ -162,6 +181,11 @@ pub fn ingest(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     let root = paths.claude_dir.join("projects");
     let workspace = paths.workspace_dir();
     let tx = conn.transaction()?;
+    // 결과물 수집이 생기기 전에 끝까지 읽은 파일을 한 번 처음부터 다시 읽는다. 낡은 "현재 스킬"도 함께 비운다.
+    if db::get_setting(&tx, "artifacts_backfill_done")?.is_none() {
+        tx.execute("DELETE FROM ingest_files", [])?;
+        tx.execute("DELETE FROM artifact_state", [])?;
+    }
     let mut added = 0;
     let mut failed = 0;
     for entry in WalkDir::new(&root).into_iter().filter_map(|e| e.ok()) {
@@ -174,6 +198,7 @@ pub fn ingest(conn: &mut Connection, paths: &Paths) -> Result<usize> {
     }
     db::set_setting(&tx, "ingest_failed_files", &failed.to_string())?;
     db::set_setting(&tx, "last_ingest", &db::now_iso())?;
+    db::set_setting(&tx, "artifacts_backfill_done", "1")?;
     tx.commit()?;
     Ok(added)
 }
@@ -214,6 +239,154 @@ mod tests {
     fn rows(conn: &rusqlite::Connection) -> Vec<(String, String)> {
         let mut st = conn.prepare("SELECT invoke_name, actor FROM invocations ORDER BY id").unwrap();
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    fn tool_call(id: &str, name: &str, input: serde_json::Value, ts: &str, sidechain: bool) -> String {
+        json!({"type":"assistant","isSidechain":sidechain,"timestamp":ts,"sessionId":"s1","cwd":"C:\\proj","uuid":format!("u-{id}"),
+               "message":{"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}})
+        .to_string()
+    }
+
+    fn write_line(id: &str, path: &str, ts: &str) -> String {
+        tool_call(id, "Write", json!({"file_path":path,"content":"x"}), ts, false)
+    }
+
+    fn edit_line(id: &str, path: &str, ts: &str) -> String {
+        // 실제 기록처럼 file_path보다 replace_all이 앞에 오는 키 순서를 흉내 낸다.
+        tool_call(id, "Edit", json!({"replace_all":false,"file_path":path,"old_string":"a","new_string":"b"}), ts, false)
+    }
+
+    fn artifact_rows(conn: &rusqlite::Connection) -> Vec<(String, String, String)> {
+        let mut st = conn.prepare("SELECT invoke_name, kind, path FROM artifact_events ORDER BY id").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect()
+    }
+
+    #[test]
+    fn writes_and_edits_follow_the_latest_skill() {
+        let (_t, file, ws, conn) = setup();
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n{}\n{}\n{}\n",
+                model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj"),
+                write_line("w1", "C:\\proj\\보고서 초안.md", "2026-12-01T10:05:00.000Z"),
+                edit_line("e1", "C:\\proj\\보고서 초안.md", "2026-12-01T10:06:00.000Z"),
+                model_call("k2", "b", "2026-12-01T10:10:00.000Z", "C:\\proj"),
+                write_line("w2", "C:\\proj\\x.md", "2026-12-01T10:11:00.000Z"),
+            ),
+        );
+        assert_eq!(ingest_file(&conn, &file, &ws).unwrap(), 2); // 호출 기록 2건만 센다
+        assert_eq!(
+            artifact_rows(&conn),
+            vec![
+                ("a".into(), "write".into(), "C:\\proj\\보고서 초안.md".into()),
+                ("a".into(), "edit".into(), "C:\\proj\\보고서 초안.md".into()),
+                ("b".into(), "write".into(), "C:\\proj\\x.md".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn writes_before_any_skill_are_ignored() {
+        let (_t, file, ws, conn) = setup();
+        append(&file, &format!("{}\n{}\n", write_line("w0", "C:\\proj\\x.md", "2026-12-01T09:00:00.000Z"), model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj")));
+        ingest_file(&conn, &file, &ws).unwrap();
+        assert!(artifact_rows(&conn).is_empty());
+    }
+
+    #[test]
+    fn subagent_records_neither_set_the_skill_nor_count_as_writes() {
+        let (_t, file, ws, conn) = setup();
+        let sidechain_skill = json!({"type":"assistant","isSidechain":true,"timestamp":"2026-12-01T10:01:00.000Z","sessionId":"s1","cwd":"C:\\proj","uuid":"u-sc",
+            "message":{"content":[{"type":"tool_use","id":"ks","name":"Skill","input":{"skill":"sub-skill"}}]}}).to_string();
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n{}\n{}\n",
+                model_call("k1", "main-skill", "2026-12-01T10:00:00.000Z", "C:\\proj"),
+                sidechain_skill,
+                tool_call("ws", "Write", json!({"file_path":"C:\\proj\\sub.md"}), "2026-12-01T10:02:00.000Z", true),
+                write_line("wm", "C:\\proj\\main.md", "2026-12-01T10:03:00.000Z"),
+            ),
+        );
+        ingest_file(&conn, &file, &ws).unwrap();
+        assert_eq!(artifact_rows(&conn), vec![("main-skill".into(), "write".into(), "C:\\proj\\main.md".into())]);
+        assert_eq!(rows(&conn).len(), 2); // 서브에이전트의 Skill 호출은 기존처럼 호출 횟수에 들어간다
+    }
+
+    #[test]
+    fn current_skill_survives_an_incremental_read() {
+        let (_t, file, ws, conn) = setup();
+        append(&file, &format!("{}\n", model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj")));
+        ingest_file(&conn, &file, &ws).unwrap();
+        append(&file, &format!("{}\n", write_line("w1", "C:\\proj\\x.md", "2026-12-01T10:05:00.000Z")));
+        ingest_file(&conn, &file, &ws).unwrap();
+        assert_eq!(artifact_rows(&conn).len(), 1);
+    }
+
+    #[test]
+    fn same_write_in_two_files_is_stored_once() {
+        let (tmp, file, ws, conn) = setup();
+        let text = format!("{}\n{}\n", model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj"), write_line("w1", "C:\\proj\\x.md", "2026-12-01T10:05:00.000Z"));
+        append(&file, &text);
+        let copy = tmp.path().join("resumed.jsonl");
+        append(&copy, &text);
+        ingest_file(&conn, &file, &ws).unwrap();
+        ingest_file(&conn, &copy, &ws).unwrap();
+        assert_eq!(artifact_rows(&conn).len(), 1);
+    }
+
+    #[test]
+    fn missing_or_non_string_file_path_is_ignored_without_error() {
+        let (_t, file, ws, conn) = setup();
+        append(
+            &file,
+            &format!(
+                "{}\n{}\n{}\n{}\n",
+                model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj"),
+                tool_call("w1", "Write", json!({"content":"x"}), "2026-12-01T10:01:00.000Z", false),
+                tool_call("w2", "Write", json!({"file_path":42}), "2026-12-01T10:02:00.000Z", false),
+                tool_call("w3", "Edit", json!({"file_path":null}), "2026-12-01T10:03:00.000Z", false),
+            ),
+        );
+        ingest_file(&conn, &file, &ws).unwrap();
+        assert!(artifact_rows(&conn).is_empty());
+        let errors: i64 = conn.query_row("SELECT parse_errors FROM ingest_files", [], |r| r.get(0)).unwrap();
+        assert_eq!(errors, 0);
+    }
+
+    fn project_with(paths_root: &Paths, text: &str) {
+        let proj = paths_root.claude_dir.join("projects").join("C--proj");
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("s1.jsonl"), text).unwrap();
+    }
+
+    #[test]
+    fn first_ingest_rereads_old_files_once_without_double_counting_calls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { claude_dir: tmp.path().join(".claude"), data_dir: tmp.path().join("data") };
+        let text = format!("{}\n{}\n", model_call("k1", "a", "2026-12-01T10:00:00.000Z", "C:\\proj"), write_line("w1", "C:\\proj\\x.md", "2026-12-01T10:05:00.000Z"));
+        project_with(&paths, &text);
+        let mut conn = db::open_in_memory().unwrap();
+
+        // 이전 버전이 이미 이 파일을 끝까지 읽은 상태를 만든다(결과물 수집 기능이 없던 때).
+        let file = paths.claude_dir.join("projects").join("C--proj").join("s1.jsonl");
+        let size = fs::metadata(&file).unwrap().len() as i64;
+        conn.execute("INSERT INTO ingest_files(path,read_offset,size,parse_errors) VALUES(?1,?2,?2,0)", params![file.to_string_lossy().to_string(), size]).unwrap();
+        conn.execute("INSERT INTO invocations(invoke_name,ts,session_id,cwd,actor,source_id) VALUES('a','2026-12-01T10:00:00.000Z','s1','C:\\proj','model','k1')", []).unwrap();
+        // 이전 실행이 남긴 낡은 "현재 스킬"이 과거 줄 판정에 새어 들면 안 된다.
+        conn.execute("INSERT INTO artifact_state(session_id,invoke_name,base_ts) VALUES('s1','stale','2026-12-31T00:00:00.000Z')", []).unwrap();
+
+        assert_eq!(ingest(&mut conn, &paths).unwrap(), 0); // 호출 기록은 이미 있어 새로 늘지 않는다
+        assert_eq!(artifact_rows(&conn), vec![("a".into(), "write".into(), "C:\\proj\\x.md".into())]);
+        let calls: i64 = conn.query_row("SELECT COUNT(*) FROM invocations", [], |r| r.get(0)).unwrap();
+        assert_eq!(calls, 1);
+        assert_eq!(db::get_setting(&conn, "artifacts_backfill_done").unwrap().as_deref(), Some("1"));
+
+        // 두 번째 수집은 다시 읽지 않는다: 지운 행이 되살아나지 않는다.
+        conn.execute("DELETE FROM artifact_events", []).unwrap();
+        ingest(&mut conn, &paths).unwrap();
+        assert!(artifact_rows(&conn).is_empty());
     }
 
     #[test]
