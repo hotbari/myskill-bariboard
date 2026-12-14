@@ -11,6 +11,7 @@
     "test": "vitest run",
     "notices": "node scripts/gen-notices.mjs",
     "notices:check": "node scripts/gen-notices.mjs --check",
+    "check:release": "node scripts/check-release.mjs",
     "tauri": "tauri"
   },
   "dependencies": {
