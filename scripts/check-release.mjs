@@ -8,7 +8,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const conf = JSON.parse(readFileSync(join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
 const eula = readFileSync(join(ROOT, "docs", "legal", "EULA.ko.txt"), "utf8");
 
-const problems = evaluateRelease({ conf, eula });
+const notices = readFileSync(join(ROOT, "src-tauri", "resources", "THIRD_PARTY_NOTICES.txt"), "utf8");
+const problems = evaluateRelease({ conf, eula, notices });
 
 try {
   execSync("pnpm notices:check", { cwd: ROOT, stdio: "inherit" });

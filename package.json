@@ -12,6 +12,7 @@
     "notices": "node scripts/gen-notices.mjs",
     "notices:check": "node scripts/gen-notices.mjs --check",
     "check:release": "node scripts/check-release.mjs",
+    "release": "pnpm check:release && pnpm tauri build",
     "tauri": "tauri"
   },
   "dependencies": {

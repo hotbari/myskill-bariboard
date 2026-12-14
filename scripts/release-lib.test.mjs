@@ -29,3 +29,9 @@ test("fails when the license file or installer language is not set", () => {
   expect(problems.some((p) => p.includes("사용권 파일"))).toBe(true);
   expect(problems.some((p) => p.includes("설치 언어"))).toBe(true);
 });
+
+test("fails while the Microsoft WebView2 SDK license text is still a placeholder in the notices", () => {
+  const problems = evaluateRelease({ conf: goodConf, eula: "문의처: a", notices: "x (Microsoft WebView2 SDK 라이선스 전문 입력 필요) y" });
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain("WebView2");
+});

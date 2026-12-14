@@ -2,6 +2,8 @@ import { expect, test } from "vitest";
 import tauriConfRaw from "../src-tauri/tauri.conf.json?raw";
 import cargoToml from "../src-tauri/Cargo.toml?raw";
 import eula from "../docs/legal/EULA.ko.txt?raw";
+import notices from "../src-tauri/resources/THIRD_PARTY_NOTICES.txt?raw";
+import pkgRaw from "../package.json?raw";
 
 const conf = JSON.parse(tauriConfRaw);
 
@@ -72,4 +74,21 @@ test("EULA names the provider, the vendor disclaimer, and the data it touches", 
   expect(eula).toContain("세션 기록");
   expect(eula).toContain("요청 파일");
   expect(eula.length).toBeGreaterThan(1500);
+});
+
+test("EULA describes what the app reads, what it stores and when files are removed accurately", () => {
+  expect(eula).toContain("세션 기록에 나온 프로젝트 폴더");
+  expect(eula).toContain("분석 결과");
+  expect(eula).toContain("다음에 프로그램을 실행할 때");
+  expect(eula).toContain("결과 파일 하나만 쓰도록 작성되어 있습니다");
+});
+
+test("a release script runs the release check before the Tauri build", () => {
+  const scripts = JSON.parse(pkgRaw).scripts;
+  expect(scripts.release).toMatch(/^pnpm check:release && pnpm tauri build/);
+});
+
+test("every bundled component has a license text and the Microsoft WebView2 SDK is credited", () => {
+  expect(notices).not.toContain("라이선스 전문이 패키지에 없는 구성요소");
+  expect(notices).toContain("Copyright (C) Microsoft Corporation");
 });

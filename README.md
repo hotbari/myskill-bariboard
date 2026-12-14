@@ -26,10 +26,12 @@ Claude Code 사용자의 PC에 있는 스킬 목록과 호출 빈도를 보여�
 
 ## 설치 파일 만들기
 
-    pnpm tauri build
+    pnpm release
+
+`pnpm release`는 `pnpm check:release`를 먼저 실행하고 통과해야 `pnpm tauri build`를 실행합니다. 점검 없이 시험용 설치 파일만 만들 때는 `pnpm tauri build`를 직접 실행합니다.
 
 결과물: `src-tauri/target/release/bundle/nsis/`의 `*-setup.exe`. 코드 서명이 없어 설치 시 Windows SmartScreen 경고가 표시된다.
 
 ## 릴리스 점검
 
-배포용 설치 파일을 만들기 전에 `pnpm check:release`를 실행합니다. 게시자, CSP, 사용권 파일, 설치 언어, 사용권의 문의처, 오픈소스 고지 파일의 최신 여부를 확인하며, 문제가 있으면 종료 코드 1로 끝납니다. 의존성을 바꾼 뒤에는 `pnpm notices`로 고지 파일(`src-tauri/resources/THIRD_PARTY_NOTICES.txt`)을 다시 만들어 함께 커밋합니다.
+배포용 설치 파일을 만들기 전에 `pnpm check:release`를 실행합니다. 게시자, CSP, 사용권 파일, 설치 언어, 사용권의 문의처, 오픈소스 고지 파일의 최신 여부, 고지 파일 안의 Microsoft WebView2 SDK 라이선스 전문을 확인하며, 문제가 있으면 종료 코드 1로 끝납니다. 의존성을 바꾼 뒤에는 `pnpm notices`로 고지 파일(`src-tauri/resources/THIRD_PARTY_NOTICES.txt`)을 다시 만들어 함께 커밋합니다.

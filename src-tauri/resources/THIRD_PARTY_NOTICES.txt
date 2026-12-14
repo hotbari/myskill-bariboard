@@ -637,7 +637,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 
 For more information, please refer to <http://unlicense.org/>
 
----- 다음 구성요소에 적용: alloc-no-stdlib 3.0.0, brotli 9.1.5, brotli-decompressor 6.4.2 ----
+---- 다음 구성요소에 적용: alloc-no-stdlib 3.0.0, alloc-stdlib 0.3.0, brotli 9.1.5, brotli-decompressor 6.4.2 ----
 
 Copyright (c) 2016 Dropbox, Inc.
 All rights reserved.
@@ -3039,7 +3039,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
----- 다음 구성요소에 적용: cssparser 0.37.0, cssparser-macros 0.7.1 ----
+---- 다음 구성요소에 적용: cssparser 0.37.0, cssparser-macros 0.7.1, selectors 0.38.0 ----
 
 Mozilla Public License Version 2.0
 ==================================
@@ -8887,6 +8887,62 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+---- 다음 구성요소에 적용: webview2-com 0.39.1, webview2-com-macros 0.8.1 ----
+
+MIT License
+
+Copyright (c) 2021 Bill Avery
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---- 다음 구성요소에 적용: webview2-com-sys 0.39.1 ----
+
+MIT License
+
+Copyright (c) 2021 Bill Avery
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+---- Microsoft WebView2 SDK (WebView2LoaderStatic.lib) ----
+
+This crate statically links WebView2LoaderStatic.lib from the Microsoft WebView2 SDK on the msvc target.
+Copyright (C) Microsoft Corporation. All rights reserved.
+License text of the SDK: https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4370.26/License
+(Microsoft WebView2 SDK 라이선스 전문 입력 필요)
+
 ---- 다음 구성요소에 적용: window-vibrancy 0.8.1 ----
 
 MIT License
@@ -9228,13 +9284,3 @@ PackageDownloadLocation: git://github.com/tauri-apps/wry
 PackageDownloadLocation: git+https://github.com/tauri-apps/wry.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git
 Creator: Person: Daniel Thompson-Yvetot
-
-==== 라이선스 전문이 패키지에 없는 구성요소 (5개) ====
-
-아래 구성요소는 패키지에 라이선스 파일이 들어 있지 않습니다. 표기된 라이선스 이름과 저장소 주소를 적어 둡니다.
-
-alloc-stdlib 0.3.0 — BSD-3-Clause — https://github.com/dropbox/rust-alloc-no-stdlib
-selectors 0.38.0 — MPL-2.0 — https://github.com/servo/stylo
-webview2-com 0.39.1 — MIT — https://github.com/wravery/webview2-rs
-webview2-com-macros 0.8.1 — MIT — https://github.com/wravery/webview2-rs
-webview2-com-sys 0.39.1 — MIT — https://github.com/wravery/webview2-rs
