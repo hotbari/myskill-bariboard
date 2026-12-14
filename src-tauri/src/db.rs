@@ -47,6 +47,23 @@ CREATE TABLE IF NOT EXISTS judgements(
   completed_at TEXT
 );
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS artifact_events(
+  id INTEGER PRIMARY KEY,
+  invoke_name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  path_key TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  cwd TEXT NOT NULL,
+  source_id TEXT NOT NULL UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_events_group ON artifact_events(invoke_name, path_key);
+CREATE TABLE IF NOT EXISTS artifact_state(
+  session_id TEXT PRIMARY KEY,
+  invoke_name TEXT NOT NULL,
+  base_ts TEXT NOT NULL
+);
 ";
 
 /// 판단 기록 테이블에 종류(`kind`)와 부가 정보(`meta_json`) 열을 더한다. 이미 있으면 건너뛴다.

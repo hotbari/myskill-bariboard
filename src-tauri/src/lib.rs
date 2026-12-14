@@ -1,4 +1,5 @@
 pub mod archive;
+pub mod artifacts;
 pub mod bridge;
 pub mod commands;
 pub mod db;
