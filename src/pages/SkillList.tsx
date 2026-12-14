@@ -143,11 +143,11 @@ export default function SkillList({ status, version, onChanged }: Props) {
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "name" || key === "source" ? "asc" : "desc" }));
   }
 
-  function SortHead({ k, label, num }: { k: SortKey; label: string; num?: boolean }) {
+  function SortHead({ k, label, num, cls }: { k: SortKey; label: string; num?: boolean; cls?: string }) {
     const active = sort.key === k;
     const Icon = !active ? IconUpDown : sort.dir === "asc" ? IconArrowUp : IconArrowDown;
     return (
-      <div role="columnheader" className={num ? "num" : undefined} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <div role="columnheader" className={[num ? "num" : "", cls ?? ""].join(" ").trim() || undefined} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
         <button className="sort" onClick={() => toggleSort(k)}>
           {label}
           <Icon size={14} />
@@ -220,19 +220,19 @@ export default function SkillList({ status, version, onChanged }: Props) {
             <span>검색어나 필터를 바꿔 보세요.</span>
           </div>
         ) : (
-          <div>
+          <div className="list-pane">
             <div className={detail ? "dtable no-desc" : "dtable"} role="table" aria-label="스킬 목록" aria-rowcount={rows.length + 1}>
               <div className="dhead" role="row">
                 <SortHead k="name" label="이름" />
                 <div role="columnheader" className="c-desc">
                   설명
                 </div>
-                <SortHead k="source" label="출처" />
+                <SortHead k="source" label="출처" cls="c-src" />
                 <SortHead k="calls" label="호출" num />
-                <div role="columnheader" className="num">
+                <div role="columnheader" className="num c-split">
                   사용자 / Claude
                 </div>
-                <SortHead k="last" label="최근 사용" />
+                <SortHead k="last" label="최근 사용" cls="c-last" />
                 <div role="columnheader">
                   <span className="sr-only">동작</span>
                 </div>
@@ -259,7 +259,7 @@ export default function SkillList({ status, version, onChanged }: Props) {
                       <div role="cell" className="c-desc" title={r.description}>
                         {r.description}
                       </div>
-                      <div role="cell" className="nowrap">
+                      <div role="cell" className="nowrap c-src">
                         {SOURCE_LABEL[r.source]}
                       </div>
                       <div role="cell" className="num">
@@ -268,10 +268,10 @@ export default function SkillList({ status, version, onChanged }: Props) {
                           <span style={{ width: `${(total(r) / maxCalls) * 100}%` }} />
                         </span>
                       </div>
-                      <div role="cell" className="num">
+                      <div role="cell" className="num c-split">
                         {r.callsUser} / {r.callsModel}
                       </div>
-                      <div role="cell" className="nowrap">
+                      <div role="cell" className="nowrap c-last">
                         {day(r.lastUsed)}
                       </div>
                       <div role="cell" className="c-actions">

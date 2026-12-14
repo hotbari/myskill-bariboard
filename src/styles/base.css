@@ -622,7 +622,7 @@ input[type="checkbox"] {
   align-items: start;
 }
 .split.has-detail {
-  grid-template-columns: minmax(0, 1fr) clamp(360px, 36%, 480px);
+  grid-template-columns: minmax(0, 1fr) clamp(320px, 34%, 480px);
 }
 .bar {
   display: block;
@@ -948,6 +948,31 @@ input[type="checkbox"] {
   }
   .dtable .c-desc {
     display: none;
+  }
+}
+/* 열을 숨기는 기준은 창이 아니라 목록 영역의 실제 폭이다(상세 패널이 열리면 목록이 좁아진다).
+   열이 필요한 폭: 전체 약 704px, 사용자/Claude·최근 사용 숨김 약 488px, 출처도 숨김 약 384px. */
+.list-pane {
+  min-width: 0;
+  container-type: inline-size;
+}
+@container (max-width: 719px) {
+  .dtable,
+  .dtable.no-desc {
+    --cols: minmax(150px, 1.4fr) 92px 96px 72px;
+  }
+  .dtable .c-split,
+  .dtable .c-last {
+    display: none !important; /* 아래쪽 .drow > .num 의 display:flex 보다 먼저 적용돼야 한다 */
+  }
+}
+@container (max-width: 499px) {
+  .dtable,
+  .dtable.no-desc {
+    --cols: minmax(150px, 1fr) 96px 72px;
+  }
+  .dtable .c-src {
+    display: none !important;
   }
 }
 .dhead,
