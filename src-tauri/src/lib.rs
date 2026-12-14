@@ -46,6 +46,8 @@ pub fn run() {
             commands::install_intent,
             commands::request_intent_analysis,
             commands::poll_intent_analyses,
+            commands::list_artifacts,
+            commands::reveal_artifact,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

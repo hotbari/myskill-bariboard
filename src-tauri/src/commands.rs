@@ -1,5 +1,5 @@
 use crate::paths::INTENT_SKILL;
-use crate::{archive, bridge, db, ingest, intent, overlap, scanner, stats, AppState};
+use crate::{archive, artifacts, bridge, db, ingest, intent, overlap, scanner, stats, AppState};
 use serde::Serialize;
 use std::time::Duration;
 use tauri::State;
@@ -189,6 +189,23 @@ pub fn poll_intent_analyses(state: State<'_, AppState>) -> Result<Vec<intent::In
     let conn = state.db.lock().unwrap();
     text(intent::collect_results(&conn, &state.paths, RESULT_MIN_AGE))?;
     text(intent::list(&conn))
+}
+
+#[tauri::command(async)]
+pub fn list_artifacts(state: State<'_, AppState>) -> Result<Vec<artifacts::ArtifactRow>, String> {
+    // 파일 존재 확인은 느릴 수 있어(네트워크 경로) DB 잠금을 놓은 뒤에 한다.
+    let mut rows = {
+        let conn = state.db.lock().unwrap();
+        text(artifacts::list_rows(&conn))?
+    };
+    artifacts::fill_exists(&mut rows);
+    Ok(rows)
+}
+
+#[tauri::command(async)]
+pub fn reveal_artifact(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let conn = state.db.lock().unwrap();
+    text(artifacts::reveal(&conn, &path))
 }
 
 #[cfg(test)]

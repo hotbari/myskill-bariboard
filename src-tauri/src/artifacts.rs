@@ -1,7 +1,11 @@
 use crate::paths::{INTENT_SKILL, JUDGE_SKILL};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use chrono::DateTime;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use std::os::windows::process::CommandExt;
+use std::path::Path;
+use std::process::Command;
 
 /// 스킬 호출 뒤 이 시간(초)을 넘긴 쓰기는 그 스킬의 결과물로 보지 않는다(60분).
 pub const WINDOW_SECS: i64 = 3600;
@@ -61,6 +65,77 @@ pub fn record_write(conn: &Connection, kind: &str, path: &str, ts: &str, session
         "INSERT OR IGNORE INTO artifact_events(invoke_name,path,path_key,kind,ts,session_id,cwd,source_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         params![name, path, path_key(path), kind, ts, session, cwd, source_id],
     )?)
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactRow {
+    pub invoke_name: String,
+    pub path: String,
+    pub file_name: String,
+    pub folder: String,
+    pub writes: i64,
+    pub edits: i64,
+    pub last_ts: String,
+    pub exists: bool,
+}
+
+fn split_path(path: &str) -> (String, String) {
+    let n = path.replace('/', "\\");
+    match n.rsplit_once('\\') {
+        Some((dir, file)) => (file.to_string(), dir.to_string()),
+        None => (n, String::new()),
+    }
+}
+
+/// 스킬·파일 단위로 묶은 목록(최근 순). `exists`는 항상 false이며 `fill_exists`가 채운다(DB 잠금 밖에서 하려고 나눴다).
+pub fn list_rows(conn: &Connection) -> Result<Vec<ArtifactRow>> {
+    let mut st = conn.prepare(
+        "SELECT e.invoke_name,
+                (SELECT p.path FROM artifact_events p WHERE p.invoke_name=e.invoke_name AND p.path_key=e.path_key ORDER BY p.ts DESC, p.id DESC LIMIT 1),
+                SUM(e.kind='write'), SUM(e.kind='edit'), MAX(e.ts)
+         FROM artifact_events e GROUP BY e.invoke_name, e.path_key
+         ORDER BY MAX(e.ts) DESC, e.invoke_name",
+    )?;
+    let rows = st
+        .query_map([], |r| {
+            let path: String = r.get(1)?;
+            let (file_name, folder) = split_path(&path);
+            Ok(ArtifactRow { invoke_name: r.get(0)?, path, file_name, folder, writes: r.get(2)?, edits: r.get(3)?, last_ts: r.get(4)?, exists: false })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub fn fill_exists(rows: &mut [ArtifactRow]) {
+    for r in rows {
+        r.exists = Path::new(&r.path).is_file();
+    }
+}
+
+/// 탐색기에 넘길 인자 한 개. 공백·쉼표가 있어도 한 덩어리가 되도록 직접 따옴표를 붙인다.
+pub fn reveal_arg(path: &str, is_file: bool) -> String {
+    let p = path.replace('/', "\\");
+    if is_file { format!("/select,\"{p}\"") } else { format!("\"{p}\"") }
+}
+
+/// 기록된 경로만 연다. 파일이 있으면 탐색기에서 선택한 상태로, 없으면 상위 폴더를 연다.
+pub fn reveal(conn: &Connection, path: &str) -> Result<()> {
+    let known: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM artifact_events WHERE path=?1)", [path], |r| r.get(0))?;
+    if !known {
+        bail!("기록에 없는 경로입니다");
+    }
+    let p = Path::new(path);
+    let arg = if p.is_file() {
+        reveal_arg(path, true)
+    } else if let Some(dir) = p.parent().filter(|d| d.is_dir()) {
+        reveal_arg(&dir.to_string_lossy(), false)
+    } else {
+        bail!("파일과 폴더가 모두 없습니다");
+    };
+    // 탐색기는 정상 동작에도 종료 코드 1을 돌려줄 수 있어 결과를 기다리지 않는다.
+    Command::new("explorer.exe").raw_arg(arg).spawn()?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -167,5 +242,64 @@ mod tests {
         note_skill(&conn, "s1", "older", "2026-12-01T10:00:00.000Z").unwrap();
         record_write(&conn, "write", "C:\\p\\x.md", "2026-12-01T10:31:00.000Z", "s1", "", "t1").unwrap();
         assert_eq!(events(&conn)[0].0, "newer");
+    }
+
+    fn put(conn: &Connection, skill: &str, kind: &str, path: &str, ts: &str, id: &str) {
+        conn.execute(
+            "INSERT INTO artifact_events(invoke_name,path,path_key,kind,ts,session_id,cwd,source_id) VALUES(?1,?2,?3,?4,?5,'s1','',?6)",
+            params![skill, path, path_key(path), kind, ts, id],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn list_separates_write_and_edit_counts_and_merges_the_same_file() {
+        let conn = db::open_in_memory().unwrap();
+        put(&conn, "a", "write", "C:\\Work\\Doc.md", "2026-12-01T10:00:00.000Z", "1");
+        put(&conn, "a", "edit", "c:/work/doc.md", "2026-12-01T10:05:00.000Z", "2");
+        put(&conn, "a", "edit", "C:\\work\\DOC.md", "2026-12-01T10:06:00.000Z", "3");
+        let rows = list_rows(&conn).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].writes, rows[0].edits), (1, 2));
+        assert_eq!(rows[0].last_ts, "2026-12-01T10:06:00.000Z");
+        assert_eq!(rows[0].path, "C:\\work\\DOC.md"); // 가장 최근 기록의 표기를 보여 준다
+        assert_eq!((rows[0].file_name.as_str(), rows[0].folder.as_str()), ("DOC.md", "C:\\work"));
+    }
+
+    #[test]
+    fn the_same_file_under_two_skills_is_two_rows_newest_first() {
+        let conn = db::open_in_memory().unwrap();
+        put(&conn, "a", "write", "C:\\p\\x.md", "2026-12-01T10:00:00.000Z", "1");
+        put(&conn, "b", "edit", "C:\\p\\x.md", "2026-12-02T10:00:00.000Z", "2");
+        let rows = list_rows(&conn).unwrap();
+        assert_eq!(rows.iter().map(|r| r.invoke_name.as_str()).collect::<Vec<_>>(), vec!["b", "a"]);
+        assert_eq!((rows[0].writes, rows[0].edits, rows[1].writes, rows[1].edits), (0, 1, 1, 0));
+    }
+
+    #[test]
+    fn existence_is_checked_outside_the_query() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("있는 파일.md");
+        std::fs::write(&real, "x").unwrap();
+        let conn = db::open_in_memory().unwrap();
+        put(&conn, "a", "write", &real.to_string_lossy(), "2026-12-01T10:00:00.000Z", "1");
+        put(&conn, "a", "write", &tmp.path().join("없는 파일.md").to_string_lossy(), "2026-12-01T09:00:00.000Z", "2");
+        let mut rows = list_rows(&conn).unwrap();
+        assert!(rows.iter().all(|r| !r.exists), "list_rows는 파일 시스템을 건드리지 않는다");
+        fill_exists(&mut rows);
+        assert_eq!(rows.iter().map(|r| r.exists).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    #[test]
+    fn reveal_argument_quotes_paths_with_spaces_and_commas() {
+        assert_eq!(reveal_arg("C:/내 문서/a, b.md", true), "/select,\"C:\\내 문서\\a, b.md\"");
+        assert_eq!(reveal_arg("C:/내 문서", false), "\"C:\\내 문서\"");
+    }
+
+    #[test]
+    fn reveal_refuses_paths_that_were_never_recorded() {
+        let conn = db::open_in_memory().unwrap();
+        let err = reveal(&conn, "C:\\Windows\\System32\\cmd.exe").unwrap_err();
+        assert!(err.to_string().contains("기록에 없는"), "{err}");
     }
 }
