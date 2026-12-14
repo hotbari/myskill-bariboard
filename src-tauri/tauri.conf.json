@@ -30,6 +30,7 @@
     "publisher": "bari",
     "copyright": "Copyright (c) 2026 bari",
     "licenseFile": "../docs/legal/EULA.ko.txt",
+    "resources": ["resources/THIRD_PARTY_NOTICES.txt"],
     "windows": {
       "nsis": {
         "languages": ["Korean"]
