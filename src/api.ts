@@ -100,6 +100,17 @@ export interface IntentAnalysis {
   completedAt: string | null;
 }
 
+export interface ArtifactRow {
+  invokeName: string;
+  path: string;
+  fileName: string;
+  folder: string;
+  writes: number;
+  edits: number;
+  lastTs: string;
+  exists: boolean;
+}
+
 export const api = {
   appVersion: () => getVersion(),
   refresh: () => invoke<Status>("refresh"),
@@ -117,6 +128,8 @@ export const api = {
   installIntent: () => invoke<void>("install_intent"),
   requestIntentAnalysis: (name: string) => invoke<JudgeStart>("request_intent_analysis", { name }),
   pollIntentAnalyses: () => invoke<IntentAnalysis[]>("poll_intent_analyses"),
+  listArtifacts: () => invoke<ArtifactRow[]>("list_artifacts"),
+  revealArtifact: (path: string) => invoke<void>("reveal_artifact", { path }),
 };
 
 export const SOURCE_LABEL: Record<Source, string> = {

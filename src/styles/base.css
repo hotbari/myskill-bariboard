@@ -1235,3 +1235,24 @@ input[type="checkbox"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.kind {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 8px;
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
+.kind-write {
+  background: var(--accent-soft);
+}
+.kind-edit {
+  background: var(--surface-2);
+}
+.gone {
+  color: var(--text-muted);
+}

@@ -3,16 +3,18 @@ import { api, type Status } from "./api";
 import SkillList from "./pages/SkillList";
 import Overlaps from "./pages/Overlaps";
 import ArchivePage from "./pages/ArchivePage";
+import ArtifactsPage from "./pages/ArtifactsPage";
 import StatusPage from "./pages/StatusPage";
 import BrandMascot from "./ui/BrandMascot";
-import { IconArchive, IconLayers, IconList, IconMonitor, IconMoon, IconRefresh, IconSliders, IconSun } from "./ui/icons";
+import { IconArchive, IconFile, IconLayers, IconList, IconMonitor, IconMoon, IconRefresh, IconSliders, IconSun } from "./ui/icons";
 import { ToastProvider } from "./ui/Toast";
 import { useTheme, type ThemeChoice } from "./ui/theme";
 
-type Tab = "skills" | "overlaps" | "archive" | "status";
+type Tab = "skills" | "overlaps" | "artifacts" | "archive" | "status";
 const TABS: [Tab, string, typeof IconList][] = [
   ["skills", "스킬 목록", IconList],
   ["overlaps", "유사 스킬 그룹", IconLayers],
+  ["artifacts", "결과물", IconFile],
   ["archive", "보관함", IconArchive],
   ["status", "상태·설정", IconSliders],
 ];
@@ -185,6 +187,7 @@ export default function App() {
             {error && <p className="error" role="alert">{error}</p>}
             {tab === "skills" && <SkillList status={status} version={version} onChanged={changed} />}
             {tab === "overlaps" && <Overlaps status={status} version={version} onChanged={changed} />}
+            {tab === "artifacts" && <ArtifactsPage version={version} />}
             {tab === "archive" && <ArchivePage version={version} onChanged={changed} />}
             {tab === "status" && <StatusPage status={status} busy={busy} onRefresh={refresh} />}
           </main>

@@ -18,6 +18,7 @@ vi.mock("./api", async (original) => {
       getReport: async () => ({ rows: [], unknown: [] }),
       getOverlaps: async () => [],
       listArchives: async () => [],
+      listArtifacts: async () => [],
       pollJudgements: async () => [],
     },
   };
@@ -62,4 +63,12 @@ test("choosing a board item changes the screen and closes the menu", async () =>
   fireEvent.click(item);
   expect(app(container).dataset.menu).toBe("closed");
   expect(await screen.findByRole("heading", { name: "유사 스킬 그룹" })).toBeTruthy();
+});
+
+test("results screen is reachable from the icon rail", async () => {
+  render(<App />);
+  await screen.findByRole("heading", { name: "스킬 목록" });
+  const rail = within(screen.getByRole("navigation", { name: "화면" }));
+  fireEvent.click(rail.getByRole("button", { name: "결과물" }));
+  expect(await screen.findByRole("heading", { name: "결과물" })).toBeTruthy();
 });
