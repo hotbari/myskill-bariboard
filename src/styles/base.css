@@ -1256,3 +1256,18 @@ input[type="checkbox"] {
 .gone {
   color: var(--text-muted);
 }
+.drow .c-name:has(.sub) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  min-width: 0;
+}
+.c-name .sub {
+  max-width: 100%;
+  display: block;
+  overflow: hidden;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

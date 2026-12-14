@@ -5,7 +5,7 @@ import Pager from "../ui/Pager";
 import { useToast } from "../ui/Toast";
 
 const PAGE_SIZE = 25;
-const COLS = { "--cols": "minmax(140px, 1.2fr) minmax(0, 1.6fr) minmax(110px, 0.9fr) 150px 96px 72px 72px" } as CSSProperties;
+const COLS = { "--cols": "minmax(170px, 2fr) minmax(120px, 1fr) 150px 92px 64px 72px" } as CSSProperties;
 
 type Kind = "all" | "write" | "edit";
 const KIND_TABS: [Kind, string][] = [
@@ -136,8 +136,7 @@ export default function ArtifactsPage({ version }: { version: number }) {
             <>
               <div className="dtable" style={COLS} role="table" aria-label="결과물" aria-rowcount={count + 1}>
                 <div className="dhead" role="row">
-                  <div role="columnheader">파일</div>
-                  <div role="columnheader">폴더</div>
+                  <div role="columnheader">파일·폴더</div>
                   <div role="columnheader">스킬</div>
                   <div role="columnheader">종류</div>
                   <div role="columnheader">마지막</div>
@@ -151,9 +150,7 @@ export default function ArtifactsPage({ version }: { version: number }) {
                     <div key={`${r.invokeName}|${r.path}`} className="drow static" role="row">
                       <div role="cell" className="c-name" title={r.path}>
                         <strong>{r.fileName}</strong>
-                      </div>
-                      <div role="cell" title={r.folder}>
-                        <code>{r.folder}</code>
+                        <code className="sub">{r.folder}</code>
                       </div>
                       <div role="cell">{r.invokeName}</div>
                       <div role="cell">
