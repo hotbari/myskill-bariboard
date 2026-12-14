@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 
 export type Source = "personal" | "synced" | "project" | "plugin";
 
@@ -100,6 +101,7 @@ export interface IntentAnalysis {
 }
 
 export const api = {
+  appVersion: () => getVersion(),
   refresh: () => invoke<Status>("refresh"),
   getStatus: () => invoke<Status>("get_status"),
   getReport: (since: string | null) => invoke<SkillReport>("get_report", { since }),

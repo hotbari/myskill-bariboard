@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { IconCircleCheck, IconFolderPlus, IconRefresh, IconTrash, IconTriangleAlert } from "../ui/icons";
 import { api, day, type Status } from "../api";
 import { useToast } from "../ui/Toast";
+import AboutCard from "./AboutCard";
 
 interface Props {
   status: Status;
@@ -99,6 +100,7 @@ export default function StatusPage({ status, busy, onRefresh }: Props) {
             </dd>
           </dl>
         </div>
+        <AboutCard />
       </div>
       <h3 style={{ marginTop: 24 }}>추가로 스캔할 프로젝트 폴더</h3>
       <p className="note">세션 기록에 나온 프로젝트는 자동으로 포함됩니다. 그 밖의 폴더만 추가하세요.</p>
