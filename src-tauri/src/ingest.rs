@@ -531,4 +531,34 @@ mod tests {
         assert_eq!(ingest(&mut conn, &paths).unwrap(), 2);
         assert!(db::get_setting(&conn, "last_ingest").unwrap().is_some());
     }
+
+    /// 이 PC의 실제 세션 기록으로 결과물 수집 결과를 본다. 읽기 전용이며 기본으로는 실행되지 않는다.
+    /// 실행: cargo test real_data_probe -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_data_probe() {
+        let home = std::env::var("USERPROFILE").unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { claude_dir: PathBuf::from(home).join(".claude"), data_dir: tmp.path().join("data") };
+        let mut conn = db::open_in_memory().unwrap();
+        ingest(&mut conn, &paths).unwrap();
+        let (w, e, files, skills): (i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT COALESCE(SUM(kind='write'),0), COALESCE(SUM(kind='edit'),0), COUNT(DISTINCT path_key), COUNT(DISTINCT invoke_name) FROM artifact_events",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        println!("write={w} edit={e} distinct_files={files} skills={skills}");
+        let mut st = conn.prepare("SELECT invoke_name, COUNT(*) c FROM artifact_events GROUP BY invoke_name ORDER BY c DESC LIMIT 8").unwrap();
+        for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap() {
+            let (n, c) = r.unwrap();
+            println!("  {n}: {c}");
+        }
+        let mut st = conn.prepare("SELECT invoke_name, kind, path FROM artifact_events ORDER BY RANDOM() LIMIT 14").unwrap();
+        for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).unwrap() {
+            let (n, k, p) = r.unwrap();
+            println!("  sample: {n} {k} {p}");
+        }
+    }
 }

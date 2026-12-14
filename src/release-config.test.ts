@@ -76,6 +76,11 @@ test("EULA names the provider, the vendor disclaimer, and the data it touches", 
   expect(eula.length).toBeGreaterThan(1500);
 });
 
+test("EULA discloses that written file paths are stored and contents are not", () => {
+  expect(eula).toContain("쓰거나 고친 파일의 경로");
+  expect(eula).toContain("파일 내용은 저장하지 않습니다");
+});
+
 test("EULA describes what the app reads, what it stores and when files are removed accurately", () => {
   expect(eula).toContain("세션 기록에 나온 프로젝트 폴더");
   expect(eula).toContain("분석 결과");
